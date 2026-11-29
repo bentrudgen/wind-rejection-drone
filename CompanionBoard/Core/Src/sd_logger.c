@@ -15,7 +15,7 @@
 #include <string.h>
 
 /* ---- Config ----------------------------------------------------------- */
-#define LOG_RING_SIZE   8192u              /* MUST be a power of two */
+#define LOG_RING_SIZE   16384u             /* MUST be a power of two. Rows are ~150 bytes at 50 Hz = ~7.5 KB/s, so this holds ~2 s if the card stalls */
 #define LOG_RING_MASK   (LOG_RING_SIZE - 1u)
 #define LOG_LINE_MAX    256u               /* max formatted row length */
 #define LOG_WRITE_MIN   512u               /* don't write until this much is buffered... */
@@ -29,7 +29,9 @@
 
 #define LOG_HEADER "t_ms,thr_tx,arm_tx,fc_armed,link_ok," \
                    "vbat_deci,amps_centi,mah_drawn," \
-                   "cmd_roll,cmd_pitch,cmd_yaw,tx_roll,tx_pitch,tx_yaw,att_roll,att_pitch,att_yaw\n"
+                   "cmd_roll,cmd_pitch,cmd_yaw,tx_roll,tx_pitch,tx_yaw,att_roll,att_pitch,att_yaw," \
+                   "corr_on,bias_roll,bias_pitch,gyro_roll,gyro_pitch,base_roll,base_pitch," \
+                   "motor1,motor2,motor3,motor4\n"
 
 /* ---- State ------------------------------------------------------------ */
 volatile logger_stats_t logger_stats;
@@ -139,12 +141,16 @@ void Logger_Push(const log_record_t *r)
 
     c0 = DWT->CYCCNT;
 
-    len = snprintf(line, sizeof(line), "%lu,%u,%u,%u,%u,%u,%d,%u,%d,%d,%d,%u,%u,%u,%d,%d,%d\n",
+    len = snprintf(line, sizeof(line),
+        "%lu,%u,%u,%u,%u,%u,%d,%u,%d,%d,%d,%u,%u,%u,%d,%d,%d,%u,%d,%d,%d,%d,%d,%d,%u,%u,%u,%u\n",
         (unsigned long)r->t_ms, r->thr_tx, r->arm_tx, r->fc_armed, r->link_ok,
         r->vbat_deci, r->amps_centi, r->mah_drawn,
         r->cmd_roll, r->cmd_pitch, r->cmd_yaw,
         r->tx_roll, r->tx_pitch, r->tx_yaw,
-        r->att_roll, r->att_pitch, r->att_yaw);
+        r->att_roll, r->att_pitch, r->att_yaw,
+        r->corr_on, r->bias_roll, r->bias_pitch,
+        r->gyro_roll, r->gyro_pitch, r->base_roll, r->base_pitch,
+        r->motor1, r->motor2, r->motor3, r->motor4);
 
     if (len <= 0 || len >= (int)sizeof(line)) { logger_stats.records_dropped++; return; }
 
