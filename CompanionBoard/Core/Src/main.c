@@ -243,8 +243,8 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
 /* =====================  Wind-disturbance correction  ======================== */
 #define CORRECTION_SWITCH_CHANNEL     5      /* rcChannels[5] = AUX2 */
 #define CORRECTION_SWITCH_ON_US       1500   /* above this = correction ON */
-#define CORRECTION_KP_US_PER_DECIDEG  0.0f /* 0.0 for the altitude-only test (normal: 0.8) */  /* attitude term: us of stick per 0.1 deg of error */
-#define CORRECTION_KD_US_PER_DPS      0.0f /* 0.0 for the altitude-only test (normal: 0.3) */  /* rate term: us of stick per deg/s of body rotation */
+#define CORRECTION_KP_US_PER_DECIDEG  0.8f  /* attitude term: us of stick per 0.1 deg of error */
+#define CORRECTION_KD_US_PER_DPS      0.3f  /* rate term: us of stick per deg/s of body rotation */
 #define CORRECTION_ATT_DEADBAND_DECIDEG 20   /* ignore attitude error under 2 deg */
 #define CORRECTION_RATE_DEADBAND_DPS    15   /* ignore body rate under 15 deg/s */
 #define GYRO_FILTER_PCT                 30   /* gyro low-pass (lower = smoother) */
@@ -266,7 +266,7 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
  * The bias is capped, and it is switched off for the rest of the R3 period if it sits at its cap for ACC_GUARD_MS.
  * The pilot still owns an axis: the accelerometer bias is only applied while that stick is within ACC_STICK_DEADBAND_US.
  * To run accelerometer-only, set CORRECTION_KP_US_PER_DECIDEG and CORRECTION_KD_US_PER_DPS above to 0.0f. */
-#define ACC_CORRECTION_ENABLE     0       /* 0 for the altitude-only test (set back to 1 for wind rejection) */
+#define ACC_CORRECTION_ENABLE     1
 #define ACC_CTL_FILTER_ALPHA      0.02f   /* per loop: about a 1 s time constant at 50 Hz */
 #define ACC_BASELINE_TRACK_ALPHA  0.001f  /* very slow baseline drift (about 20 s) to absorb thermal/vibration offsets */
 #define ACC_KP_US_PER_COUNT       0.35f   /* us of stick per count of accelerometer shift (1 count = 0.0005 g) */
@@ -300,7 +300,7 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
  * It is released if the link drops, the barometer data goes stale, or the throttle is at min. If the trim sits at its cap for
  * ALT_GUARD_MS it switches itself off until R3 is cycled (wrong sign or a bad barometer). Throttle never goes above THROTTLE_MAX_US.
  * Set ALT_HOLD_ENABLE to 0 to remove all of it. Tune ALT_KP / ALT_KD first with small values. */
-#define ALT_HOLD_ENABLE           1
+#define ALT_HOLD_ENABLE           0       /* off */
 #define ALT_POLL_EVERY_N_LOOPS    1       /* read MSP_ALTITUDE every N loops (each read costs a few ms on the 115200 link) */
 #define ALT_FILTER_ALPHA          0.30f   /* extra smoothing of the altitude (per read) */
 #define ALT_VARIO_ALPHA           0.30f   /* smoothing of the vertical speed */
