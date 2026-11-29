@@ -25,41 +25,18 @@
  * snprintf in Logger_Push (sd_logger.c). Keep the three in the same order. */
 typedef struct {
     uint32_t t_ms;
-    uint16_t thr_tx;     /* throttle sent to the FC, us */
     uint8_t  arm_tx;     /* 1 = arm signal sent (AUX1 high) */
     uint8_t  fc_armed;   /* the FC's own armed state (MSP_STATUS), refreshed ~every 180 ms */
     uint8_t  link_ok;    /* pilot link alive */
-
-    /* Battery, from the FC (MSP_ANALOG), refreshed ~every 180 ms */
-    uint16_t vbat_deci;  /* battery voltage, 0.1 V (168 = 16.8 V) */
-    int16_t  amps_centi; /* current, 0.01 A (0 unless the FC has a current sensor set up) */
-    uint16_t mah_drawn;  /* mAh used since power-up */
+    uint16_t thr_tx;     /* throttle sent to the FC, us */
 
     /* Roll / pitch / yaw */
-    int16_t  cmd_roll;   /* command in effect (held or live stick), BEFORE scaling, us from centre (-500..+500) */
-    int16_t  cmd_pitch;
-    int16_t  cmd_yaw;
     uint16_t tx_roll;    /* sent to the FC (after scaling; roll/pitch include the correction bias), us 1000..2000 */
     uint16_t tx_pitch;
     uint16_t tx_yaw;
     int16_t  att_roll;   /* drone attitude from the FC: roll/pitch in 0.1 deg */
     int16_t  att_pitch;
     int16_t  att_yaw;    /* heading, whole degrees (0..359) */
-
-    /* Wind-correction state: this is what separates correction OFF from ON in the log */
-    uint8_t  corr_on;    /* 1 = correction is active (R3 toggled on and baseline locked) */
-    int16_t  bias_roll;  /* correction bias added to roll, us (0 when off, or when the pilot's stick owns the axis) */
-    int16_t  bias_pitch; /* correction bias added to pitch, us */
-    int16_t  gyro_roll;  /* filtered gyro rate used by the correction, deg/s */
-    int16_t  gyro_pitch;
-    int16_t  base_roll;  /* the locked "level" baseline, 0.1 deg (0 until it locks). deviation = att - base */
-    int16_t  base_pitch;
-
-    /* What the FC is actually driving the motors with (MSP_MOTOR), us 1000..2000 */
-    uint16_t motor1;
-    uint16_t motor2;
-    uint16_t motor3;
-    uint16_t motor4;
 } log_record_t;
 
 typedef enum {
