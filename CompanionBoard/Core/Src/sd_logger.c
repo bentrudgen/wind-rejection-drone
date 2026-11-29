@@ -15,7 +15,7 @@
 #include <string.h>
 
 /* ---- Config ----------------------------------------------------------- */
-#define LOG_RING_SIZE   16384u             /* MUST be a power of two. Rows are ~150 bytes at 50 Hz = ~7.5 KB/s, so this holds ~2 s if the card stalls */
+#define LOG_RING_SIZE   8192u              /* MUST be a power of two */
 #define LOG_RING_MASK   (LOG_RING_SIZE - 1u)
 #define LOG_LINE_MAX    256u               /* max formatted row length */
 #define LOG_WRITE_MIN   512u               /* don't write until this much is buffered... */
@@ -27,11 +27,10 @@
 #define SD_CARD_PRESENT() (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_10) == GPIO_PIN_RESET)
 #endif
 
-#define LOG_HEADER "t_ms,thr_tx,arm_tx,fc_armed,link_ok," \
-                   "vbat_deci,amps_centi,mah_drawn," \
-                   "cmd_roll,cmd_pitch,cmd_yaw,tx_roll,tx_pitch,tx_yaw,att_roll,att_pitch,att_yaw," \
-                   "corr_on,bias_roll,bias_pitch,gyro_roll,gyro_pitch,base_roll,base_pitch," \
-                   "motor1,motor2,motor3,motor4\n"
+#define LOG_HEADER "t_ms,arm_tx,fc_armed,link_ok,thr_tx," \
+                   "tx_roll,tx_pitch,tx_yaw,att_roll,att_pitch,att_yaw," \
+                   "corr,acc_x_lp,acc_y_lp,acc_dx,acc_dy,acc_bias_roll,acc_bias_pitch,bias_roll,bias_pitch," \
+                   "alt_cm,alt_tgt_cm,alt_trim,alt_state\n"
 
 /* ---- State ------------------------------------------------------------ */
 volatile logger_stats_t logger_stats;
@@ -45,6 +44,7 @@ static FIL      log_file;
 static char     log_name[16];
 static uint32_t last_sync_ms;
 static uint8_t  dirty;
+static uint32_t file_n;                    /* number of the file currently (or last) open: LOG<file_n>.CSV */
 
 /* ---- Helpers ---------------------------------------------------------- */
 static void enable_cycle_counter(void)
@@ -126,6 +126,49 @@ logger_status_t Logger_Init(void)
         return LOG_ERR_OPEN;
     }
 
+    file_n = n;
+    last_sync_ms = HAL_GetTick();
+    state = LOGGER_RUNNING;
+    return LOG_OK;
+}
+
+/* Close the current file and start the next LOGnnnn.CSV, WITHOUT remounting the card (fast: one f_stat, one create).
+ * Call it when the drone arms so each flight gets its own file. If no file was ever opened (no card at boot, mount failed)
+ * it falls back to a full Logger_Init. Brief SPI work, so call it while the throttle is still at idle. */
+logger_status_t Logger_NewFile(void)
+{
+    FRESULT res;
+    UINT bw;
+    uint32_t n;
+
+    if (file_n == 0) return Logger_Init();          /* nothing opened yet: full init (mounts the card) */
+
+    if (state != LOGGER_IDLE) (void)Logger_Close(); /* flush what is buffered and close the current file */
+
+    if (!SD_CARD_PRESENT()) return LOG_ERR_NO_CARD;
+
+    head = tail = 0;
+    dirty = 0;
+
+    n = file_n + 1u;
+    for (; n <= 9999; n++) {
+        snprintf(log_name, sizeof(log_name), "LOG%04lu.CSV", (unsigned long)n);
+        if (f_stat(log_name, NULL) == FR_NO_FILE) break;
+    }
+    if (n > 9999) return LOG_ERR_NAME;
+
+    res = f_open(&log_file, log_name, FA_CREATE_NEW | FA_WRITE);
+    if (res != FR_OK) { logger_stats.last_res = res; return LOG_ERR_OPEN; }
+
+    res = f_write(&log_file, LOG_HEADER, strlen(LOG_HEADER), &bw);
+    if (res == FR_OK) res = f_sync(&log_file);
+    if (res != FR_OK) {
+        logger_stats.last_res = res;
+        f_close(&log_file);
+        return LOG_ERR_OPEN;
+    }
+
+    file_n = n;
     last_sync_ms = HAL_GetTick();
     state = LOGGER_RUNNING;
     return LOG_OK;
@@ -141,16 +184,13 @@ void Logger_Push(const log_record_t *r)
 
     c0 = DWT->CYCCNT;
 
-    len = snprintf(line, sizeof(line),
-        "%lu,%u,%u,%u,%u,%u,%d,%u,%d,%d,%d,%u,%u,%u,%d,%d,%d,%u,%d,%d,%d,%d,%d,%d,%u,%u,%u,%u\n",
-        (unsigned long)r->t_ms, r->thr_tx, r->arm_tx, r->fc_armed, r->link_ok,
-        r->vbat_deci, r->amps_centi, r->mah_drawn,
-        r->cmd_roll, r->cmd_pitch, r->cmd_yaw,
+    len = snprintf(line, sizeof(line), "%lu,%u,%u,%u,%u,%u,%u,%u,%d,%d,%d,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u\n",
+        (unsigned long)r->t_ms, r->arm_tx, r->fc_armed, r->link_ok, r->thr_tx,
         r->tx_roll, r->tx_pitch, r->tx_yaw,
         r->att_roll, r->att_pitch, r->att_yaw,
-        r->corr_on, r->bias_roll, r->bias_pitch,
-        r->gyro_roll, r->gyro_pitch, r->base_roll, r->base_pitch,
-        r->motor1, r->motor2, r->motor3, r->motor4);
+        r->corr, r->acc_x_lp, r->acc_y_lp, r->acc_dx, r->acc_dy,
+        r->acc_bias_roll, r->acc_bias_pitch, r->bias_roll, r->bias_pitch,
+        r->alt_cm, r->alt_tgt_cm, r->alt_trim, r->alt_state);
 
     if (len <= 0 || len >= (int)sizeof(line)) { logger_stats.records_dropped++; return; }
 

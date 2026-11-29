@@ -64,8 +64,8 @@ all: main-build
 main-build: CompanionBoard.elf secondary-outputs
 
 # Tool invocations
-CompanionBoard.elf CompanionBoard.map: $(OBJS) $(USER_OBJS) C:\Users\jdeni\OneDrive\ -\ University\ of\ Pittsburgh\26-27\ Fall\ECE\ 1896\ Senior\ Design\ Project\Firmware\Companion\ Board\Companion\ Board\ -\ Current\CompanionBoard\STM32F411CEUX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
-	arm-none-eabi-gcc -o "CompanionBoard.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m4 -T"C:\Users\jdeni\OneDrive - University of Pittsburgh\26-27 Fall\ECE 1896 Senior Design Project\Firmware\Companion Board\Companion Board - Current\CompanionBoard\STM32F411CEUX_FLASH.ld" --specs=nosys.specs -Wl,-Map="CompanionBoard.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
+CompanionBoard.elf CompanionBoard.map: $(OBJS) $(USER_OBJS) C:\Users\jdeni\OneDrive\Documents\GitHub\wind-rejection-drone\CompanionBoard\STM32F411CEUX_FLASH.ld makefile objects.list $(OPTIONAL_TOOL_DEPS)
+	arm-none-eabi-gcc -o "CompanionBoard.elf" @"objects.list" $(USER_OBJS) $(LIBS) -mcpu=cortex-m4 -T"C:\Users\jdeni\OneDrive\Documents\GitHub\wind-rejection-drone\CompanionBoard\STM32F411CEUX_FLASH.ld" --specs=nosys.specs -Wl,-Map="CompanionBoard.map" -Wl,--gc-sections -static --specs=nano.specs -mfpu=fpv4-sp-d16 -mfloat-abi=hard -mthumb -Wl,--start-group -lc -lm -Wl,--end-group
 	@echo 'Finished building target: $@'
 	@echo ' '
 
