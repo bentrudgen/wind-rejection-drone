@@ -172,7 +172,7 @@
 #define AXIS_LY_INVERT            0
 #define AXIS_RX_INVERT            1            /* ROLL inverted (right stick left/right) */
 #define AXIS_RY_INVERT            0
-#define STICK_DEADBAND_US         25           /* ignore tiny stick offsets (stick drift) */
+#define STICK_DEADBAND_US         50           /* ignore tiny stick offsets (stick drift). Was 25: the controller's roll/pitch sticks rest about 35 us off centre, which leaked a constant +/-7 us tilt (about 0.8 deg) into every flight. */
 
 /* Stick scaling: how much of the full +/-500 us range a full stick deflection sends to the FC.
  * 100 = full range. 30 = full stick sends +/-150 us (1350..1650), for small, controlled movements.
@@ -195,8 +195,8 @@
  * Careful: a held roll/pitch in ANGLE mode is a held tilt, so the drone keeps drifting that way.
  * A held yaw is a constant spin rate in every flight mode. */
 #define STICK_HOLD_ENABLE         1            /* 1 = hold mode on, 0 = sticks return to centre (normal) */
-#define STICK_HOLD_ROLL           1            /* per-axis: which axes hold when STICK_HOLD_ENABLE is 1 */
-#define STICK_HOLD_PITCH          1
+#define STICK_HOLD_ROLL           0            /* per-axis: which axes hold when STICK_HOLD_ENABLE is 1. Roll/pitch OFF: a held roll/pitch is a held tilt (drift) and also switches the correction off on that axis. */
+#define STICK_HOLD_PITCH          0
 #define STICK_HOLD_YAW            1
 #define STICK_HOLD_MIN_PUSH_US    100          /* a push must reach this far (us, before scaling; 500 = full stick) to count */
 
@@ -222,9 +222,12 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
  * THROTTLE_INTEGRATE 1: pushing the stick up raises throttle, pulling down lowers it, centre holds it (like a trigger).
  * THROTTLE_INTEGRATE 0: the stick position IS the throttle (use only if the throttle axis does not spring back). */
 #define THROTTLE_INTEGRATE        1
-#define THROTTLE_RATE_US_PER_SEC  75          /* full stick deflection changes throttle by this many us per second */
-#define THROTTLE_MAX_US           1500         /* hard cap on throttle from the controller. Raise slowly during testing */
-#define THROTTLE_ARMED_START_US   1200         /* after arming, throttle jumps here so the stick works in the useful range.
+#define THROTTLE_RATE_US_PER_SEC  55          /* full stick deflection changes throttle by this many us per second */
+#define THROTTLE_DOWN_RATE_MULT   3.0f         /* throttle comes DOWN this many times faster than it goes up (1.0 = same speed). When the drone launches, you can bring it back down quickly. */
+#define THROTTLE_MAX_US           1300         /* hard cap on throttle from the controller (was 1500). The Betaflight throttle curve boosts the low end, so ~1190 already gave about 1.2 g with a healthy pack; 1300 leaves room to climb and hover but not to run away. Raise slowly during testing */
+#define THROTTLE_QUICK_START_US   0            /* 0 = OFF (current setting). When non-zero: on the first throttle push (above the push level below) throttle jumps to this value, then ramps slowly. It must be well BELOW your real lift-off throttle, which depends on the battery: 1150 launched the drone with a healthy pack (the earlier logs showing ~1250 were from a sagging power source). Measure lift-off from a good-battery Blackbox log first, then set about 100 below it. */
+#define THROTTLE_QUICK_START_PUSH_US 100       /* how far (us, 500 = full stick) the throttle stick must be pushed up to trigger the jump */
+#define THROTTLE_ARMED_START_US   1000         /* after arming, throttle jumps here so the stick works in the useful range.
                                                 * Keep it below hover so the drone stays on the ground. 1000 = start from idle */
 #define THROTTLE_ARM_HOLD_MS      500          /* throttle is held at 1000 this long after the ARM press, because Betaflight
                                                 * refuses to arm while throttle is above min_check (default 1050) */
@@ -305,13 +308,58 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
 /* =====================  Wind-disturbance correction  ======================== */
 #define CORRECTION_SWITCH_CHANNEL     5      /* rcChannels[5] = AUX2 */
 #define CORRECTION_SWITCH_ON_US       1500   /* above this = correction ON */
-#define CORRECTION_KP_US_PER_DECIDEG  0.8f   /* attitude term: us of stick per 0.1 deg of error */
-#define CORRECTION_KD_US_PER_DPS      0.3f   /* rate term: us of stick per deg/s of body rotation */
-#define CORRECTION_ATT_DEADBAND_DECIDEG 20   /* ignore attitude error under 2 deg */
-#define CORRECTION_RATE_DEADBAND_DPS    15   /* ignore body rate under 15 deg/s */
+/* Softened after the Blackbox flights: with the old gains (0.8 / 0.3, 2 deg / 15 dps deadbands) the bias swung
+ * the full +/-cap in both directions about a third of the time, chasing the drone's own wobble. These react to
+ * steadier leans only. */
+#define CORRECTION_KP_US_PER_DECIDEG  0.0f   /* attitude term: us of stick per 0.1 deg of error (was 0.8) */
+#define CORRECTION_KD_US_PER_DPS      0.0f   /* rate term: us of stick per deg/s of body rotation (was 0.3, then 0.1). OFF: in calm air it only chased the drone's own wobble. */
+#define CORRECTION_BIAS_FILTER_ALPHA  0.06f  /* low-pass on the correction bias, per 20 ms loop (time constant about 0.3 s). 1.0 = no smoothing. The bias used to flip sign every ~0.7 s. */
+#define CORRECTION_ATT_DEADBAND_DECIDEG 15   /* ignore attitude error under 1.5 deg (was 3; hover tilt is only 1-2 deg so 3 never fired) */
+#define CORRECTION_RATE_DEADBAND_DPS    30   /* ignore body rate under 30 deg/s (was 15) */
 #define GYRO_FILTER_PCT                 30   /* gyro low-pass (lower = smoother) */
-#define CORRECTION_MAX_US             100    /* correction can move a stick at most +/-100 us */
-#define CORRECTION_STICK_DEADBAND_US  40     /* pilot stick beyond +/-40 us of centre = pilot owns that axis (measured before STICK_SCALE) */
+#define CORRECTION_MAX_US             25     /* correction can move a stick at most +/-25 us (was 50, and 100 before that). About 3 deg of commanded tilt at the FC's angle limit of 60 deg. */
+/* Where "level" comes from for the correction:
+ *   1 = the drone's attitude averaged over the first CORRECTION_BASELINE_AT_SWITCH_SAMPLES loops AFTER you press R3
+ *       (do this while hovering steadily, so a tilted pillow/ground at power-up can never bias the correction).
+ *       The correction is held off during that short capture, then starts.
+ *   0 = the old behaviour: the baseline captured ~3 s after power-up. */
+#define CORRECTION_BASELINE_AT_SWITCH          1
+#define CORRECTION_BASELINE_AT_SWITCH_SAMPLES  10   /* loops averaged at R3 press (about 0.2 s) */
+/* Constant level trim, added to roll/pitch whenever armed (independent of the R3 correction switch).
+ * Cancels a steady drift: about 8 us = 1 deg of commanded tilt. Roll + = lean right, pitch + = nose down
+ * (standard RC: pitch stick forward = high value). Drifting LEFT -> raise TRIM_ROLL_US. Change in steps of 3-5 us.
+ * Set both to 0 to disable. Not applied while the link is lost (failsafe keeps the sticks centred). */
+/* Loggable correction marker: while the correction is active (R3 on, armed) this many us are added to throttle, so the
+ * Betaflight Blackbox rcCommand[3] shows a small step at every on/off toggle (the R3 switch itself is not logged).
+ * About +0.2% thrust. Set to 0 to disable. */
+#define CORR_MARKER_THROTTLE_US   3
+#define TRIM_ROLL_US   35
+#define TRIM_PITCH_US  (-5)
+/* Slow baseline tracking: while correction is on, the reference attitude drifts toward the current attitude with this
+ * per-loop weight (0.01 at 50 Hz = about a 2 s time constant). The correction then only reacts to FAST tilt changes
+ * (gusts, bumps) and stops fighting a steady lean such as trim or an offset arm. 0 = fixed baseline (old behaviour). */
+#define CORRECTION_BASELINE_TRACK_ALPHA  0.01f
+/* ---- Accelerometer (lateral force) correction ------------------------------------------------------------------
+ * In hover the FC accelerometer's x/y readings are the non-gravity sideways force on the airframe (wind drag, plus a
+ * constant offset). A slowly low-passed copy is compared with a baseline latched when R3 turns on, so turn R3 on
+ * AFTER the drone is hovering steadily and BEFORE the fan starts. A shift in that force produces a roll/pitch bias that
+ * leans the drone against it. Bench-verified axes (from logs): accY + = force toward the LEFT, accX + = force FORWARD
+ * (static tilt right reads accY +, nose down reads accX -; about 32 counts per degree, 2048 counts = 1 g).
+ * The bias is capped and is switched off for the rest of the R3 period if it sits at its cap for ACC_GUARD_MS. */
+#define ACC_CORRECTION_ENABLE     1
+#define ACC_CTL_FILTER_ALPHA      0.02f   /* per 20 ms loop: about a 1 s time constant */
+#define ACC_BASELINE_TRACK_ALPHA  0.001f  /* very slow baseline drift (about 20 s) to absorb thermal/vibration offsets */
+#define ACC_KP_US_PER_COUNT       0.35f   /* 1 count = 0.0005 g; about 0.22 us per count fully cancels a force */
+#define ACC_DEADBAND_COUNTS       8.0f    /* ignore shifts under about 0.5 deg-equivalent */
+#define ACC_MAX_US                25      /* cap on the accelerometer bias (about 3 deg of lean) */
+#define ACC_TOTAL_MAX_US          40      /* cap on tilt bias + accelerometer bias together */
+#define ACC_BIAS_FILTER_ALPHA     0.10f
+#define ACC_ROLL_SIGN             (1)     /* accY + (force left) -> lean right (roll command +) */
+#define ACC_PITCH_SIGN            (-1)    /* accX - (force backward) -> lean forward (pitch command +, nose down) */
+#define ACC_GUARD_MS              2000    /* 2 s at the cap = assume a sign/axis problem and switch it off until R3 is cycled (real time, not loops) */
+#define ACC_AIRBORNE_MOTOR_AVG    1240    /* MSP motor average (1000-2000) above which the drone counts as flying */
+#define ACC_BASELINE_DELAY_MS     3000    /* the accelerometer baseline is latched this long after R3 turns on, and only while flying: turn R3 on in a steady hover, wait 3 s, then start the fan */
+#define CORRECTION_STICK_DEADBAND_US  120    /* pilot stick beyond +/-120 us of centre = pilot owns that axis (measured before STICK_SCALE); 40 before, raised so gentle pilot corrections don't switch the correction off */
 /* Sign conventions verified on the bench: tilt right -> roll bias negative, nose up -> pitch bias positive */
 #define CORRECTION_ROLL_SIGN          (-1)
 #define CORRECTION_PITCH_SIGN         (-1)
@@ -373,6 +421,13 @@ volatile uint8_t  correctionActive = 0;
 volatile int16_t  biasRoll = 0, biasPitch = 0;
 volatile int16_t  deltaRoll = 0, deltaPitch = 0;
 volatile int16_t  gyroRoll = 0, gyroPitch = 0;
+/* FC accelerometer (MSP_RAW_IMU, raw counts, about 2048 = 1 g) for Live Expressions: raw and slowly low-passed.
+ * Not used for control; a wind drag signal would appear as a sustained shift in accXLp / accYLp. */
+volatile int16_t  accXDbg = 0, accYDbg = 0, accZDbg = 0;
+volatile int16_t  accXLp = 0, accYLp = 0;
+volatile int16_t  accDeltaXDbg = 0, accDeltaYDbg = 0;   /* accelerometer shift from the R3 baseline (counts) */
+volatile int16_t  accBiasRollDbg = 0, accBiasPitchDbg = 0;  /* accelerometer bias added to roll / pitch (us) */
+volatile uint8_t  accGuardTripped = 0;
 volatile int16_t  attRoll = 0, attPitch = 0;          /* live attitude, decidegrees */
 volatile int16_t  attYaw = 0;                         /* live heading from the FC, whole degrees (0..359) */
 volatile int16_t  baseRollDbg = 0, basePitchDbg = 0;  /* locked baseline, decidegrees */
@@ -626,6 +681,12 @@ static HAL_StatusTypeDef msp_get_gyro(UART_HandleTypeDef *huart, int16_t *gyroX,
 
   if (msp_read_response(huart, &resp, 100) != HAL_OK) return HAL_ERROR;
   if (resp.direction != '>' || resp.cmd != MSP_RAW_IMU || resp.size < 18) return HAL_ERROR;
+
+  accXDbg = (int16_t)(resp.payload[0] | (resp.payload[1] << 8));
+  accYDbg = (int16_t)(resp.payload[2] | (resp.payload[3] << 8));
+  accZDbg = (int16_t)(resp.payload[4] | (resp.payload[5] << 8));
+  accXLp  = (int16_t)(accXLp + (accXDbg - accXLp) / 10);   /* about 0.2 s time constant at 50 Hz */
+  accYLp  = (int16_t)(accYLp + (accYDbg - accYLp) / 10);
 
   *gyroX = (int16_t)(resp.payload[6] | (resp.payload[7] << 8));
   *gyroY = (int16_t)(resp.payload[8] | (resp.payload[9] << 8));
@@ -978,6 +1039,7 @@ static void lora_decode_packet(const uint8_t *buf, PilotFrame *frame)
   static uint8_t  haveBtn = 0, prevArmBtn = 0, prevCorrBtn = 0;
   static uint32_t lastPktTick = 0, lastThrTick = 0;
   static uint16_t thr = 1000;
+  static float    thrF = 1000.0f;       /* throttle kept as a float so small stick steps add up instead of being rounded away */
   static uint32_t armPressTick = 0;
   static uint8_t  armStartDone = 0;     /* 1 once the throttle has jumped to THROTTLE_ARMED_START_US for this arming */
 
@@ -989,6 +1051,7 @@ static void lora_decode_packet(const uint8_t *buf, PilotFrame *frame)
     armLatched = 0;
     corrLatched = 0;
     thr = 1000;
+    thrF = 1000.0f;
     haveBtn = 0;
   }
   uint32_t dtMs = (lastPktTick == 0) ? 0 : (now - lastThrTick);
@@ -1014,10 +1077,11 @@ static void lora_decode_packet(const uint8_t *buf, PilotFrame *frame)
   if (armBtn && !prevArmBtn)
   {
     armLatched = !armLatched;      /* a press while armed disarms (acts as a kill) */
+    corrLatched = 0;               /* correction always starts OFF after arming (and is cleared on disarm); press R3 while armed to enable it */
     armPressTick = now;
     armStartDone = 0;
   }
-  if (corrBtn && !prevCorrBtn) corrLatched = !corrLatched;
+  if (corrBtn && !prevCorrBtn && armLatched) corrLatched = !corrLatched;   /* R3 only works while armed */
   prevArmBtn = armBtn;
   prevCorrBtn = corrBtn;
 
@@ -1026,15 +1090,18 @@ static void lora_decode_packet(const uint8_t *buf, PilotFrame *frame)
   if (!armLatched)
   {
     thr = 1000;
+    thrF = 1000.0f;
     armStartDone = 0;
   }
   else if ((now - armPressTick) < THROTTLE_ARM_HOLD_MS)
   {
     thr = 1000;                    /* let Betaflight see ARM with throttle low, or it refuses to arm */
+    thrF = 1000.0f;
   }
   else if (!armStartDone)
   {
     thr = THROTTLE_ARMED_START_US; /* jump once to the start value; the stick takes it from here */
+    thrF = (float)THROTTLE_ARMED_START_US;
     armStartDone = 1;
 #if STICK_HOLD_ENABLE
     stick_hold_load_armed_start(); /* and roll / pitch / yaw to theirs (held until changed with the stick) */
@@ -1042,14 +1109,27 @@ static void lora_decode_packet(const uint8_t *buf, PilotFrame *frame)
   }
   else
   {
-#if THROTTLE_INTEGRATE
-    int32_t t = (int32_t)thr + ((int32_t)tOff * THROTTLE_RATE_US_PER_SEC * (int32_t)dtMs) / (500 * 1000);
-#else
-    int32_t t = 1500 + tOff;
+#if THROTTLE_QUICK_START_US > 0
+    /* First push of the throttle stick: jump straight up to just below lift-off instead of crawling there at 75 us/s
+     * (in the logs that took about 8 s, the whole time the drone sat nearly light on the ground). The slow ramp takes over from here. */
+    if (tOff > THROTTLE_QUICK_START_PUSH_US && thrF < (float)THROTTLE_QUICK_START_US)
+    {
+      thrF = (float)THROTTLE_QUICK_START_US;
+      thr  = THROTTLE_QUICK_START_US;
+    }
 #endif
-    if (t < 1000) t = 1000;
-    if (t > THROTTLE_MAX_US) t = THROTTLE_MAX_US;
-    thr = (uint16_t)t;
+#if THROTTLE_INTEGRATE
+    /* float maths: the old integer division rounded every small step to 0, so a gentle stick push (or pull) did nothing */
+    float step = ((float)tOff * (float)THROTTLE_RATE_US_PER_SEC * (float)dtMs) / (500.0f * 1000.0f);
+    if (tOff < 0) step *= THROTTLE_DOWN_RATE_MULT;   /* pulling the stick down brings the throttle down faster than pushing it up raises it */
+    float t = thrF + step;
+#else
+    float t = 1500.0f + (float)tOff;
+#endif
+    if (t < 1000.0f) t = 1000.0f;
+    if (t > (float)THROTTLE_MAX_US) t = (float)THROTTLE_MAX_US;
+    thrF = t;
+    thr = (uint16_t)(t + 0.5f);
   }
 
   int16_t rollUs  = stickUs[MAP_ROLL_AXIS];
@@ -1242,6 +1322,13 @@ static int16_t clamp_i16(int32_t value, int16_t limit)
   return (int16_t)value;
 }
 
+static float apply_deadband_f(float value, float deadband)
+{
+  if (value >  deadband) return value - deadband;
+  if (value < -deadband) return value + deadband;
+  return 0.0f;
+}
+
 static uint16_t clamp_rc(int32_t value)
 {
   if (value < 1000) return 1000;
@@ -1253,6 +1340,14 @@ static uint16_t clamp_rc(int32_t value)
 static uint16_t scale_stick(uint16_t ch, int32_t pct)
 {
   return clamp_rc(1500 + (((int32_t)ch - 1500) * pct) / 100);
+}
+
+/* Angle difference in decidegrees, wrapped into -1800..+1800 */
+static int16_t wrap_decideg(int32_t d)
+{
+  while (d >  1800) d -= 3600;
+  while (d < -1800) d += 3600;
+  return (int16_t)d;
 }
 
 /* Expected-vs-actual comparison -> correction bias in RC microseconds.
@@ -1581,10 +1676,23 @@ int main(void)
 #endif
 
   int16_t baselineRoll = 0, baselinePitch = 0;
+  float   accCtlX = 0.0f, accCtlY = 0.0f, accBaseX = 0.0f, accBaseY = 0.0f;   /* accelerometer control filter and baseline (counts) */
+  float   accBiasRollF = 0.0f, accBiasPitchF = 0.0f;
+  uint8_t accCtlInit = 0;
+  uint8_t accCorrOff = 0;                  /* latched off by the guard until R3 is cycled */
+  uint8_t accBaseValid = 0;                /* accelerometer baseline latched (needs R3 on for ACC_BASELINE_DELAY_MS while flying) */
+  uint32_t accR3OnMs = 0;                  /* when the accelerometer wait started (0 = not waiting) */
+  uint32_t accGuardSinceMs = 0;            /* when the bias first sat at its cap (0 = not at the cap) */
+  float   baseRollTrk = 0.0f, basePitchTrk = 0.0f;   /* slowly tracking reference actually used by the correction */
   int32_t baselineRollSum = 0, baselinePitchSum = 0;
   uint8_t baselineSampleCount = 0;
   uint8_t baselineCaptured = 0;
   int16_t rollMin = 0, rollMax = 0, pitchMin = 0, pitchMax = 0;
+  uint8_t  switchWasOn = 0;                /* previous state of the correction switch (for edge detection) */
+  uint8_t  switchCapturing = 0;            /* 1 while the in-flight baseline is being averaged after an R3 press */
+  uint8_t  switchCapCount = 0;
+  int32_t  switchCapRollSum = 0, switchCapPitchSum = 0;
+  float    biasRollF = 0.0f, biasPitchF = 0.0f;   /* low-passed correction bias (us) */
   uint32_t debugLoopCounter = 0;
   uint32_t lastStatsPrint = HAL_GetTick();
 
@@ -1746,8 +1854,12 @@ int main(void)
     /* ---- 3. Failsafe: once a pilot link has been seen, losing it cuts throttle and disarms ---- */
     if (pilotSeen && !pilotLinkAlive)
     {
+      rcChannels[0] = 1500;   /* roll, pitch and yaw back to centre too, so the FC never holds the last stick tilt/spin */
+      rcChannels[1] = 1500;
       rcChannels[2] = 1000;
+      rcChannels[3] = 1500;
       rcChannels[4] = 1000;
+      rcChannels[5] = 1000;   /* correction off, so it adds no bias while the link is down */
     }
 
     /* Pilot input is passed through untouched unless the correction adds a bias below */
@@ -1759,6 +1871,9 @@ int main(void)
     if (msp_get_gyro(&huart1, &gx, &gy) == HAL_OK)
     {
       /* low-pass filter so hand shake / sensor noise doesn't become big bias swings */
+      if (!accCtlInit) { accCtlX = (float)accXDbg; accCtlY = (float)accYDbg; accCtlInit = 1; }
+      accCtlX += ACC_CTL_FILTER_ALPHA * ((float)accXDbg - accCtlX);
+      accCtlY += ACC_CTL_FILTER_ALPHA * ((float)accYDbg - accCtlY);
       int16_t gyroRollNew  = (int16_t)(GYRO_ROLL_SIGN  * gx);
       int16_t gyroPitchNew = (int16_t)(GYRO_PITCH_SIGN * gy);
       gyroRoll  = (int16_t)(gyroRoll  + ((gyroRollNew  - gyroRoll)  * GYRO_FILTER_PCT) / 100);
@@ -1820,6 +1935,8 @@ int main(void)
               baselineCaptured = 1;
               baseRollDbg  = baselineRoll;
               basePitchDbg = baselinePitch;
+              baseRollTrk  = (float)baselineRoll;
+              basePitchTrk = (float)baselinePitch;
               dbg_printf("BASELINE LOCKED: roll=%d pitch=%d\r\n", baselineRoll, baselinePitch);
             }
           }
@@ -1827,11 +1944,58 @@ int main(void)
       }
       else
       {
-        deltaRoll  = (int16_t)(roll  - baselineRoll);
-        deltaPitch = (int16_t)(pitch - baselinePitch);
+        /* Correction is requested when the controller's AUX2 switch is high (or forced on for bench testing) */
+        uint8_t switchOn = (CORRECTION_ALWAYS_ON || rcChannels[CORRECTION_SWITCH_CHANNEL] > CORRECTION_SWITCH_ON_US) ? 1 : 0;
 
-        /* Correction is ON when the controller's AUX2 switch is high (or forced on for bench testing) */
-        correctionActive = (CORRECTION_ALWAYS_ON || rcChannels[CORRECTION_SWITCH_CHANNEL] > CORRECTION_SWITCH_ON_US);
+#if CORRECTION_BASELINE_AT_SWITCH
+        /* New "level" reference: average the attitude for a few loops right after the switch turns on. */
+        if (switchOn && !switchWasOn)
+        {
+          switchCapturing = 1;
+          accCorrOff = 0;                      /* a fresh R3 press re-arms the accelerometer correction */
+          accGuardSinceMs = 0;
+          accGuardTripped = 0;
+          accBaseValid = 0;                    /* the accelerometer baseline is re-latched later, in steady flight */
+          accR3OnMs = 0;
+          switchCapCount = 0;
+          switchCapRollSum = 0;
+          switchCapPitchSum = 0;
+        }
+        if (!switchOn) switchCapturing = 0;
+        switchWasOn = switchOn;
+
+        if (switchCapturing)
+        {
+          switchCapRollSum  += roll;
+          switchCapPitchSum += pitch;
+          switchCapCount++;
+          if (switchCapCount >= CORRECTION_BASELINE_AT_SWITCH_SAMPLES)
+          {
+            baselineRoll  = (int16_t)(switchCapRollSum  / switchCapCount);
+            baselinePitch = (int16_t)(switchCapPitchSum / switchCapCount);
+            baseRollDbg  = baselineRoll;
+            basePitchDbg = baselinePitch;
+            baseRollTrk  = (float)baselineRoll;
+            basePitchTrk = (float)baselinePitch;
+            switchCapturing = 0;
+            dbg_printf("BASELINE RE-LATCHED AT R3: roll=%d pitch=%d\r\n", baselineRoll, baselinePitch);
+          }
+        }
+        correctionActive = (switchOn && !switchCapturing) ? 1 : 0;   /* held off for the ~0.2 s capture */
+#else
+        correctionActive = switchOn;
+#endif
+
+        if (correctionActive && CORRECTION_BASELINE_TRACK_ALPHA > 0.0f)
+        {
+          /* let the reference follow the aircraft slowly (wrapped so +/-180 deg can't yank it) */
+          baseRollTrk  += CORRECTION_BASELINE_TRACK_ALPHA * (float)wrap_decideg((int32_t)roll  - (int32_t)baseRollTrk);
+          basePitchTrk += CORRECTION_BASELINE_TRACK_ALPHA * (float)wrap_decideg((int32_t)pitch - (int32_t)basePitchTrk);
+          baseRollDbg  = (int16_t)baseRollTrk;
+          basePitchDbg = (int16_t)basePitchTrk;
+        }
+        deltaRoll  = wrap_decideg((int32_t)roll  - (int32_t)baseRollTrk);     /* wrapped so passing +/-180 deg can't look like a 360 deg error */
+        deltaPitch = wrap_decideg((int32_t)pitch - (int32_t)basePitchTrk);
 
         biasRoll  = 0;
         biasPitch = 0;
@@ -1842,17 +2006,116 @@ int main(void)
           int16_t rollStick  = stickRawRollUs;
           int16_t pitchStick = stickRawPitchUs;
 
+          int16_t rawRoll = 0, rawPitch = 0;
           if (rollStick < CORRECTION_STICK_DEADBAND_US && rollStick > -CORRECTION_STICK_DEADBAND_US)
           {
-            biasRoll = compute_correction_bias(deltaRoll, gyroRoll, CORRECTION_ROLL_SIGN, 1);
+            rawRoll = compute_correction_bias(deltaRoll, gyroRoll, CORRECTION_ROLL_SIGN, 1);
           }
           if (pitchStick < CORRECTION_STICK_DEADBAND_US && pitchStick > -CORRECTION_STICK_DEADBAND_US)
           {
-            biasPitch = compute_correction_bias(deltaPitch, gyroPitch, CORRECTION_PITCH_SIGN, 1);
+            rawPitch = compute_correction_bias(deltaPitch, gyroPitch, CORRECTION_PITCH_SIGN, 1);
           }
+
+          /* Smooth the bias so it can't flip sign from loop to loop */
+          biasRollF  += CORRECTION_BIAS_FILTER_ALPHA * ((float)rawRoll  - biasRollF);
+          biasPitchF += CORRECTION_BIAS_FILTER_ALPHA * ((float)rawPitch - biasPitchF);
+          biasRoll  = (int16_t)(biasRollF  + (biasRollF  >= 0.0f ? 0.5f : -0.5f));
+          biasPitch = (int16_t)(biasPitchF + (biasPitchF >= 0.0f ? 0.5f : -0.5f));
+
+#if ACC_CORRECTION_ENABLE
+          {
+            uint32_t nowMs = HAL_GetTick();
+            uint32_t motorAvg = ((uint32_t)motorOut[0] + motorOut[1] + motorOut[2] + motorOut[3]) / 4u;
+            if (!accBaseValid)
+            {
+              /* Latch the baseline only once R3 has been on for a while AND the drone is flying, so the ground/takeoff reading can't become the reference */
+              if (motorAvg >= ACC_AIRBORNE_MOTOR_AVG)
+              {
+                if (accR3OnMs == 0) accR3OnMs = nowMs;
+                if ((nowMs - accR3OnMs) >= ACC_BASELINE_DELAY_MS)
+                {
+                  accBaseX = accCtlX;
+                  accBaseY = accCtlY;
+                  accBaseValid = 1;
+                  accBiasRollF = 0.0f;
+                  accBiasPitchF = 0.0f;
+                  dbg_printf("ACC BASELINE LATCHED: x=%d y=%d\r\n", (int)accBaseX, (int)accBaseY);
+                }
+              }
+              else
+              {
+                accR3OnMs = 0;
+              }
+            }
+            else
+            {
+              accBaseX += ACC_BASELINE_TRACK_ALPHA * (accCtlX - accBaseX);
+              accBaseY += ACC_BASELINE_TRACK_ALPHA * (accCtlY - accBaseY);
+            }
+            float dX = accBaseValid ? (accCtlX - accBaseX) : 0.0f;
+            float dY = accBaseValid ? (accCtlY - accBaseY) : 0.0f;
+            accDeltaXDbg = (int16_t)dX;
+            accDeltaYDbg = (int16_t)dY;
+
+            float rawAccRoll = 0.0f, rawAccPitch = 0.0f;
+            if (!accCorrOff)
+            {
+              if (rollStick  < CORRECTION_STICK_DEADBAND_US && rollStick  > -CORRECTION_STICK_DEADBAND_US)
+                rawAccRoll  = ACC_ROLL_SIGN  * ACC_KP_US_PER_COUNT * apply_deadband_f(dY, ACC_DEADBAND_COUNTS);
+              if (pitchStick < CORRECTION_STICK_DEADBAND_US && pitchStick > -CORRECTION_STICK_DEADBAND_US)
+                rawAccPitch = ACC_PITCH_SIGN * ACC_KP_US_PER_COUNT * apply_deadband_f(dX, ACC_DEADBAND_COUNTS);
+              if (rawAccRoll  >  (float)ACC_MAX_US) rawAccRoll  =  (float)ACC_MAX_US;
+              if (rawAccRoll  < -(float)ACC_MAX_US) rawAccRoll  = -(float)ACC_MAX_US;
+              if (rawAccPitch >  (float)ACC_MAX_US) rawAccPitch =  (float)ACC_MAX_US;
+              if (rawAccPitch < -(float)ACC_MAX_US) rawAccPitch = -(float)ACC_MAX_US;
+            }
+            accBiasRollF  += ACC_BIAS_FILTER_ALPHA * (rawAccRoll  - accBiasRollF);
+            accBiasPitchF += ACC_BIAS_FILTER_ALPHA * (rawAccPitch - accBiasPitchF);
+
+            /* Guard: sitting at the cap for seconds means the feedback is not cancelling anything (wrong sign or axis) */
+            if ((accBiasRollF > 0.95f * ACC_MAX_US || accBiasRollF < -0.95f * ACC_MAX_US ||
+                 accBiasPitchF > 0.95f * ACC_MAX_US || accBiasPitchF < -0.95f * ACC_MAX_US) && !accCorrOff)
+            {
+              if (accGuardSinceMs == 0) accGuardSinceMs = nowMs;
+              else if ((nowMs - accGuardSinceMs) >= ACC_GUARD_MS)
+              {
+                accCorrOff = 1;
+                accGuardTripped = 1;
+                dbg_printf("ACC CORRECTION OFF: stuck at cap, check signs. Cycle R3 to re-arm.\r\n");
+              }
+            }
+            else
+            {
+              accGuardSinceMs = 0;
+            }
+
+            int16_t accRollInt  = (int16_t)(accBiasRollF  + (accBiasRollF  >= 0.0f ? 0.5f : -0.5f));
+            int16_t accPitchInt = (int16_t)(accBiasPitchF + (accBiasPitchF >= 0.0f ? 0.5f : -0.5f));
+            accBiasRollDbg  = accRollInt;
+            accBiasPitchDbg = accPitchInt;
+
+            int32_t totR = (int32_t)biasRoll  + accRollInt;
+            int32_t totP = (int32_t)biasPitch + accPitchInt;
+            if (totR >  ACC_TOTAL_MAX_US) totR =  ACC_TOTAL_MAX_US;
+            if (totR < -ACC_TOTAL_MAX_US) totR = -ACC_TOTAL_MAX_US;
+            if (totP >  ACC_TOTAL_MAX_US) totP =  ACC_TOTAL_MAX_US;
+            if (totP < -ACC_TOTAL_MAX_US) totP = -ACC_TOTAL_MAX_US;
+            biasRoll  = (int16_t)totR;
+            biasPitch = (int16_t)totP;
+          }
+#endif
 
           txChannels[0] = clamp_rc((int32_t)rcChannels[0] + biasRoll);
           txChannels[1] = clamp_rc((int32_t)rcChannels[1] + biasPitch);
+        }
+        else
+        {
+          biasRollF  = 0.0f;     /* correction off: start the next on-period from zero bias */
+          biasPitchF = 0.0f;
+          accBiasRollF  = 0.0f;
+          accBiasPitchF = 0.0f;
+          accBiasRollDbg  = 0;
+          accBiasPitchDbg = 0;
         }
 
         if (correctionActive) LED_ON(LED_CORR_PORT, LED_CORR_PIN); else LED_OFF(LED_CORR_PORT, LED_CORR_PIN);
@@ -1978,6 +2241,20 @@ int main(void)
     }
 #endif
 
+    /* Constant level trim (see TRIM_ROLL_US); not during failsafe, not while disarmed */
+    if (!(pilotSeen && !pilotLinkAlive) && txChannels[4] > 1500)
+    {
+      txChannels[0] = clamp_rc((int32_t)txChannels[0] + TRIM_ROLL_US);
+      txChannels[1] = clamp_rc((int32_t)txChannels[1] + TRIM_PITCH_US);
+    }
+
+#if CORR_MARKER_THROTTLE_US
+    if (correctionActive && !(pilotSeen && !pilotLinkAlive) && txChannels[4] > 1500 && txChannels[2] > 1050)
+    {
+      txChannels[2] = clamp_rc((int32_t)txChannels[2] + CORR_MARKER_THROTTLE_US);
+    }
+#endif
+
     /* ---- 6. Send to the FC: pilot input + correction bias ------------------- */
     txRollDbg     = txChannels[0];
     txPitchDbg    = txChannels[1];
@@ -2062,6 +2339,17 @@ int main(void)
       g_log.att_roll   = attRoll;
       g_log.att_pitch  = attPitch;
       g_log.att_yaw    = attYaw;
+      g_log.corr_on    = correctionActive;
+      g_log.bias_roll  = biasRoll;
+      g_log.bias_pitch = biasPitch;
+      g_log.gyro_roll  = gyroRoll;
+      g_log.gyro_pitch = gyroPitch;
+      g_log.base_roll  = baseRollDbg;
+      g_log.base_pitch = basePitchDbg;
+      g_log.motor1     = motorOut[0];
+      g_log.motor2     = motorOut[1];
+      g_log.motor3     = motorOut[2];
+      g_log.motor4     = motorOut[3];
       Logger_Push(&g_log);
     }
     Logger_Service();
