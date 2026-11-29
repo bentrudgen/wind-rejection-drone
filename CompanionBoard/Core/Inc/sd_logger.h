@@ -48,6 +48,12 @@ typedef struct {
     int16_t  acc_bias_pitch; /* accelerometer part of the pitch bias, us */
     int16_t  bias_roll;      /* total bias added to roll, us (tilt + accelerometer) */
     int16_t  bias_pitch;     /* total bias added to pitch, us */
+
+    /* Altitude hold (FC barometer) */
+    int16_t  alt_cm;         /* altitude estimate from the FC, cm (relative to where it armed) */
+    int16_t  alt_tgt_cm;     /* altitude target, cm (follows the drone while not holding) */
+    int16_t  alt_trim;       /* throttle trim added, us */
+    uint8_t  alt_state;      /* 0 off/waiting, 1 holding, 2 pilot override, 3 guard tripped */
 } log_record_t;
 
 typedef enum {
