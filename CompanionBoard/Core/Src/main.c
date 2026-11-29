@@ -197,7 +197,7 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
  *                       1500 -> full stick adds +500 (from a base of 1000), 1200 -> +200 (finer control). */
 #define THROTTLE_INTEGRATE        0
 #define THROTTLE_RATE_US_PER_SEC  75          /* THROTTLE_INTEGRATE 1 only: full stick deflection changes throttle by this many us per second */
-#define THROTTLE_MAX_US           1700         /* hard cap on throttle from the controller (and, in direct mode, the throttle at full stick up). Raise slowly during testing */
+#define THROTTLE_MAX_US           1600         /* hard cap on throttle from the controller (and, in direct mode, the throttle at full stick up). Raise slowly during testing */
 
 
 /* >>>>>> 1C. FC LINK AND SAFETY: MSP constants, loop timing, failsafe <<<<<< */
