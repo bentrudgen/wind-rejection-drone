@@ -37,6 +37,17 @@ typedef struct {
     int16_t  att_roll;   /* drone attitude from the FC: roll/pitch in 0.1 deg */
     int16_t  att_pitch;
     int16_t  att_yaw;    /* heading, whole degrees (0..359) */
+
+    /* Correction and accelerometer (counts: about 2048 = 1 g) */
+    uint8_t  corr;           /* 1 = correction switch (R3) on */
+    int16_t  acc_x_lp;       /* FC accelerometer x, about 0.2 s low-pass */
+    int16_t  acc_y_lp;       /* FC accelerometer y, about 0.2 s low-pass */
+    int16_t  acc_dx;         /* x shift from the accelerometer baseline (about 1 s filtered) */
+    int16_t  acc_dy;         /* y shift from the accelerometer baseline */
+    int16_t  acc_bias_roll;  /* accelerometer part of the roll bias, us */
+    int16_t  acc_bias_pitch; /* accelerometer part of the pitch bias, us */
+    int16_t  bias_roll;      /* total bias added to roll, us (tilt + accelerometer) */
+    int16_t  bias_pitch;     /* total bias added to pitch, us */
 } log_record_t;
 
 typedef enum {
@@ -66,6 +77,7 @@ typedef struct {
 extern volatile logger_stats_t logger_stats;
 
 logger_status_t Logger_Init(void);
+logger_status_t Logger_NewFile(void);   /* close the current file and start the next LOGnnnn.CSV (no remount); call on each arm */
 void            Logger_Push(const log_record_t *r);
 void            Logger_Service(void);
 logger_status_t Logger_Close(void);
