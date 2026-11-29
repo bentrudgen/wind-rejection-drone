@@ -42,6 +42,7 @@ static FIL      log_file;
 static char     log_name[16];
 static uint32_t last_sync_ms;
 static uint8_t  dirty;
+static uint32_t file_n;                    /* number of the file currently (or last) open: LOG<file_n>.CSV */
 
 /* ---- Helpers ---------------------------------------------------------- */
 static void enable_cycle_counter(void)
@@ -123,6 +124,49 @@ logger_status_t Logger_Init(void)
         return LOG_ERR_OPEN;
     }
 
+    file_n = n;
+    last_sync_ms = HAL_GetTick();
+    state = LOGGER_RUNNING;
+    return LOG_OK;
+}
+
+/* Close the current file and start the next LOGnnnn.CSV, WITHOUT remounting the card (fast: one f_stat, one create).
+ * Call it when the drone arms so each flight gets its own file. If no file was ever opened (no card at boot, mount failed)
+ * it falls back to a full Logger_Init. Brief SPI work, so call it while the throttle is still at idle. */
+logger_status_t Logger_NewFile(void)
+{
+    FRESULT res;
+    UINT bw;
+    uint32_t n;
+
+    if (file_n == 0) return Logger_Init();          /* nothing opened yet: full init (mounts the card) */
+
+    if (state != LOGGER_IDLE) (void)Logger_Close(); /* flush what is buffered and close the current file */
+
+    if (!SD_CARD_PRESENT()) return LOG_ERR_NO_CARD;
+
+    head = tail = 0;
+    dirty = 0;
+
+    n = file_n + 1u;
+    for (; n <= 9999; n++) {
+        snprintf(log_name, sizeof(log_name), "LOG%04lu.CSV", (unsigned long)n);
+        if (f_stat(log_name, NULL) == FR_NO_FILE) break;
+    }
+    if (n > 9999) return LOG_ERR_NAME;
+
+    res = f_open(&log_file, log_name, FA_CREATE_NEW | FA_WRITE);
+    if (res != FR_OK) { logger_stats.last_res = res; return LOG_ERR_OPEN; }
+
+    res = f_write(&log_file, LOG_HEADER, strlen(LOG_HEADER), &bw);
+    if (res == FR_OK) res = f_sync(&log_file);
+    if (res != FR_OK) {
+        logger_stats.last_res = res;
+        f_close(&log_file);
+        return LOG_ERR_OPEN;
+    }
+
+    file_n = n;
     last_sync_ms = HAL_GetTick();
     state = LOGGER_RUNNING;
     return LOG_OK;
