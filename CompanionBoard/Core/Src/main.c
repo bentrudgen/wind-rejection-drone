@@ -207,6 +207,7 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
 #define MSP_RAW_IMU               102
 #define MSP_MOTOR                 104
 #define MSP_ATTITUDE              108
+#define MSP_ALTITUDE              109
 #define MSP_SET_RAW_RC            200
 #define MSP_SET_ARMING_DISABLED   239
 #define MSP_RC                    105
@@ -242,8 +243,8 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
 /* =====================  Wind-disturbance correction  ======================== */
 #define CORRECTION_SWITCH_CHANNEL     5      /* rcChannels[5] = AUX2 */
 #define CORRECTION_SWITCH_ON_US       1500   /* above this = correction ON */
-#define CORRECTION_KP_US_PER_DECIDEG  0.8f   /* attitude term: us of stick per 0.1 deg of error */
-#define CORRECTION_KD_US_PER_DPS      0.3f   /* rate term: us of stick per deg/s of body rotation */
+#define CORRECTION_KP_US_PER_DECIDEG  0.0f /* 0.0 for the altitude-only test (normal: 0.8) */  /* attitude term: us of stick per 0.1 deg of error */
+#define CORRECTION_KD_US_PER_DPS      0.0f /* 0.0 for the altitude-only test (normal: 0.3) */  /* rate term: us of stick per deg/s of body rotation */
 #define CORRECTION_ATT_DEADBAND_DECIDEG 20   /* ignore attitude error under 2 deg */
 #define CORRECTION_RATE_DEADBAND_DPS    15   /* ignore body rate under 15 deg/s */
 #define GYRO_FILTER_PCT                 30   /* gyro low-pass (lower = smoother) */
@@ -265,7 +266,7 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
  * The bias is capped, and it is switched off for the rest of the R3 period if it sits at its cap for ACC_GUARD_MS.
  * The pilot still owns an axis: the accelerometer bias is only applied while that stick is within ACC_STICK_DEADBAND_US.
  * To run accelerometer-only, set CORRECTION_KP_US_PER_DECIDEG and CORRECTION_KD_US_PER_DPS above to 0.0f. */
-#define ACC_CORRECTION_ENABLE     1
+#define ACC_CORRECTION_ENABLE     0       /* 0 for the altitude-only test (set back to 1 for wind rejection) */
 #define ACC_CTL_FILTER_ALPHA      0.02f   /* per loop: about a 1 s time constant at 50 Hz */
 #define ACC_BASELINE_TRACK_ALPHA  0.001f  /* very slow baseline drift (about 20 s) to absorb thermal/vibration offsets */
 #define ACC_KP_US_PER_COUNT       0.35f   /* us of stick per count of accelerometer shift (1 count = 0.0005 g) */
@@ -283,6 +284,37 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
 /* Blackbox does not log the aux switches, so while R3 is on this many us are added to the throttle channel (only when armed,
  * flying and the link is alive). It shows up as a small step in rcCommand[3]. 0 = off. */
 #define CORR_MARKER_THROTTLE_US   3
+
+/* Constant level trim, added to roll/pitch whenever armed (independent of the R3 correction switch).
+ * Cancels a steady drift: about 8 us = 1 deg of commanded tilt. Roll + = lean right, pitch + = nose down.
+ * Drifting LEFT -> raise TRIM_ROLL_US. Drifting FORWARD -> make TRIM_PITCH_US more negative. Change in steps of 3-5 us.
+ * Set both to 0 to disable. Not applied while the link is lost (failsafe keeps the sticks centred). */
+#define TRIM_ROLL_US   0
+#define TRIM_PITCH_US  (-5)
+
+/* ---- Altitude hold while R3 is on (throttle trim from the FC barometer, MSP_ALTITUDE) --------------------------------
+ * The altitude the drone is at ALT_SETTLE_MS after liftoff (with R3 on) becomes the target. From then on the board adds a small
+ * throttle trim (PI + vertical-speed damping, capped at +/-ALT_MAX_US) on top of the pilot's throttle to stay at that height.
+ * The pilot keeps control: moving the throttle stick more than ALT_PILOT_BAND_US from where it was at capture releases the hold
+ * (the trim fades out, the target follows the drone); bringing it back within the band holds the height it is at then.
+ * It is released if the link drops, the barometer data goes stale, or the throttle is at min. If the trim sits at its cap for
+ * ALT_GUARD_MS it switches itself off until R3 is cycled (wrong sign or a bad barometer). Throttle never goes above THROTTLE_MAX_US.
+ * Set ALT_HOLD_ENABLE to 0 to remove all of it. Tune ALT_KP / ALT_KD first with small values. */
+#define ALT_HOLD_ENABLE           1
+#define ALT_POLL_EVERY_N_LOOPS    1       /* read MSP_ALTITUDE every N loops (each read costs a few ms on the 115200 link) */
+#define ALT_FILTER_ALPHA          0.30f   /* extra smoothing of the altitude (per read) */
+#define ALT_VARIO_ALPHA           0.30f   /* smoothing of the vertical speed */
+#define ALT_KP_US_PER_CM          0.40f   /* us of throttle per cm below the target (25 cm low -> +10 us) */
+#define ALT_KI_US_PER_CM_S        0.06f   /* us of throttle per cm of error per second (learns the hover throttle) */
+#define ALT_KD_US_PER_CMS         0.50f   /* us of throttle per cm/s of climb (damps bounce) */
+#define ALT_I_MAX_US              25      /* cap on the integral part */
+#define ALT_MAX_US                50      /* cap on the total trim */
+#define ALT_ERR_CLAMP_CM          100     /* error used by the controller is limited to this */
+#define ALT_SLEW_US_PER_S         150     /* the trim can change at most this fast */
+#define ALT_SETTLE_MS             ACC_SETTLE_MS  /* after liftoff wait this long, then take the target */
+#define ALT_PILOT_BAND_US         80      /* throttle stick move that counts as the pilot taking over */
+#define ALT_STALE_MS              400     /* no fresh altitude for this long -> hold released */
+#define ALT_GUARD_MS              3000    /* trim at its cap this long -> switched off until R3 is cycled */
 
 /* >>>>>> 1E. LEDS <<<<<< */
 /* =====================  LEDs  =============================================== */
@@ -421,6 +453,13 @@ volatile int16_t  accBiasRollDbg = 0, accBiasPitchDbg = 0;  /* accelerometer bia
 volatile float    accBaseX = 0.0f, accBaseY = 0.0f;         /* latched accelerometer baseline (counts) */
 volatile uint8_t  accBaseValid = 0;                         /* 1 once the baseline is latched */
 volatile uint8_t  accGuardTripped = 0;                      /* 1 = guard switched the accelerometer correction off until R3 is cycled */
+/* Altitude hold (FC barometer via MSP_ALTITUDE), all cm unless noted */
+volatile int32_t  altCmDbg = 0;                             /* altitude estimate from the FC (relative to where it armed) */
+volatile int16_t  altVarioDbg = 0;                          /* vertical speed, cm/s */
+volatile int16_t  altTargetDbg = 0;                         /* target altitude (follows the drone while not holding) */
+volatile int16_t  altTrimDbg = 0;                           /* throttle trim added, us */
+volatile uint8_t  altStateDbg = 0;                          /* 0 off/waiting, 1 holding, 2 pilot override, 3 guard tripped */
+volatile uint32_t altOkCount = 0, altFailCount = 0;         /* MSP_ALTITUDE reads: good / failed (failed all the time = no barometer data) */
 volatile int16_t  attRoll = 0, attPitch = 0;          /* live attitude, decidegrees */
 volatile int16_t  attYaw = 0;                         /* live heading from the FC, whole degrees (0..359) */
 volatile int16_t  baseRollDbg = 0, basePitchDbg = 0;  /* locked baseline, decidegrees */
@@ -681,6 +720,23 @@ static HAL_StatusTypeDef msp_get_gyro(UART_HandleTypeDef *huart, int16_t *gyroX,
   *gyroY = (int16_t)(resp.payload[8] | (resp.payload[9] << 8));
   *gyroZ = (int16_t)(resp.payload[10] | (resp.payload[11] << 8));
 
+  return HAL_OK;
+}
+
+/* MSP_ALTITUDE: int32 estimated altitude (cm), int16 vertical speed (cm/s), then more fields we ignore */
+static HAL_StatusTypeDef msp_get_altitude(UART_HandleTypeDef *huart, int32_t *altCm, int16_t *varioCms)
+{
+  MspResponse resp;
+
+  msp_flush_rx(huart);
+  msp_send_request(huart, MSP_ALTITUDE, NULL, 0);
+
+  if (msp_read_response(huart, &resp, 100) != HAL_OK) return HAL_ERROR;
+  if (resp.direction != '>' || resp.cmd != MSP_ALTITUDE || resp.size < 6) return HAL_ERROR;
+
+  *altCm    = (int32_t)((uint32_t)resp.payload[0] | ((uint32_t)resp.payload[1] << 8) |
+                        ((uint32_t)resp.payload[2] << 16) | ((uint32_t)resp.payload[3] << 24));
+  *varioCms = (int16_t)(resp.payload[4] | (resp.payload[5] << 8));
   return HAL_OK;
 }
 
@@ -1633,6 +1689,14 @@ int main(void)
 #endif
   uint32_t accR3OnMs = 0;                  /* when the drone lifted off (0 = on the ground) */
   uint32_t accGuardSinceMs = 0;            /* when the bias first sat at its cap (0 = not at the cap) */
+#if ALT_HOLD_ENABLE
+  float    altF = 0.0f, altVarioF = 0.0f;  /* filtered altitude (cm) and vertical speed (cm/s) */
+  float    altTarget = 0.0f;               /* cm */
+  float    altInteg = 0.0f, altTrimF = 0.0f;
+  int32_t  altThrRef = 1000;               /* pilot throttle at the moment the hold took the target */
+  uint8_t  altInit = 0, altHolding = 0, altGuardOff = 0, altPrevCorr = 0;
+  uint32_t altLastOkMs = 0, altLastCtlMs = 0, altLiftMs = 0, altGuardSinceMs = 0;
+#endif
   int16_t rollMin = 0, rollMax = 0, pitchMin = 0, pitchMax = 0;
   uint32_t debugLoopCounter = 0;
   uint32_t lastStatsPrint = HAL_GetTick();
@@ -2130,6 +2194,144 @@ int main(void)
     }
 #endif
 
+    /* Constant level trim (see TRIM_ROLL_US); not during failsafe, not while disarmed */
+    if (!(pilotSeen && !pilotLinkAlive) && txChannels[4] > 1500)
+    {
+      txChannels[0] = clamp_rc((int32_t)txChannels[0] + TRIM_ROLL_US);
+      txChannels[1] = clamp_rc((int32_t)txChannels[1] + TRIM_PITCH_US);
+    }
+
+#if ALT_HOLD_ENABLE
+    /* ---- Altitude hold: throttle trim toward the altitude the drone had ALT_SETTLE_MS after liftoff (R3 on) ---- */
+    {
+      uint32_t nowMs = HAL_GetTick();
+      uint32_t motorAvgA = ((uint32_t)motorOut[0] + motorOut[1] + motorOut[2] + motorOut[3]) / 4u;
+      uint8_t  airborneA = (motorAvgA >= ACC_AIRBORNE_MOTOR_AVG) ? 1 : 0;
+
+      if ((debugLoopCounter % ALT_POLL_EVERY_N_LOOPS) == 0)
+      {
+        int32_t aCm = 0;
+        int16_t vCms = 0;
+        if (msp_get_altitude(&huart1, &aCm, &vCms) == HAL_OK)
+        {
+          if (!altInit) { altF = (float)aCm; altVarioF = 0.0f; altInit = 1; }
+          else
+          {
+            altF      += ALT_FILTER_ALPHA * ((float)aCm  - altF);
+            altVarioF += ALT_VARIO_ALPHA  * ((float)vCms - altVarioF);
+          }
+          altCmDbg    = aCm;
+          altVarioDbg = vCms;
+          altLastOkMs = nowMs;
+          altOkCount++;
+        }
+        else
+        {
+          altFailCount++;
+        }
+      }
+
+      if (correctionActive && !altPrevCorr) { altGuardOff = 0; altGuardSinceMs = 0; }   /* a fresh R3 press re-arms it */
+      altPrevCorr = correctionActive;
+
+      if (airborneA) { if (altLiftMs == 0) altLiftMs = nowMs; }
+      else           { altLiftMs = 0; }
+
+      float dtA = (altLastCtlMs == 0) ? 0.02f : (float)(nowMs - altLastCtlMs) / 1000.0f;
+      if (dtA < 0.005f) dtA = 0.005f;
+      if (dtA > 0.100f) dtA = 0.100f;
+      altLastCtlMs = nowMs;
+
+      uint8_t altEligible = (correctionActive && !(pilotSeen && !pilotLinkAlive) && txChannels[4] > 1500 && txChannels[2] > 1050 &&
+                             airborneA && altInit && (nowMs - altLastOkMs) < ALT_STALE_MS &&
+                             altLiftMs != 0 && (nowMs - altLiftMs) >= ALT_SETTLE_MS) ? 1 : 0;
+      float rawTrim = 0.0f;
+      uint8_t state = 0;
+
+      if (altGuardOff)
+      {
+        state = 3;
+        altHolding = 0;
+        altInteg = 0.0f;
+      }
+      else if (altEligible)
+      {
+        if (!altHolding)
+        {
+          altTarget  = altF;                       /* the height the drone is at now becomes the target */
+          altThrRef  = (int32_t)txChannels[2];     /* and the pilot's throttle here is the reference for "pilot took over" */
+          altHolding = 1;
+          altInteg   = 0.0f;
+          altTrimF   = 0.0f;
+          dbg_printf("ALT HOLD TARGET: %ld cm\r\n", (long)altF);
+        }
+        int32_t dev = (int32_t)txChannels[2] - altThrRef;
+        if (dev < 0) dev = -dev;
+        if (dev > ALT_PILOT_BAND_US)
+        {
+          state = 2;                               /* pilot is moving the throttle: no hold, target follows the drone */
+          altTarget = altF;
+          altInteg  = 0.0f;
+        }
+        else
+        {
+          state = 1;
+          float err = altTarget - altF;
+          if (err >  (float)ALT_ERR_CLAMP_CM) err =  (float)ALT_ERR_CLAMP_CM;
+          if (err < -(float)ALT_ERR_CLAMP_CM) err = -(float)ALT_ERR_CLAMP_CM;
+          altInteg += ALT_KI_US_PER_CM_S * err * dtA;
+          if (altInteg >  (float)ALT_I_MAX_US) altInteg =  (float)ALT_I_MAX_US;
+          if (altInteg < -(float)ALT_I_MAX_US) altInteg = -(float)ALT_I_MAX_US;
+          rawTrim = ALT_KP_US_PER_CM * err + altInteg - ALT_KD_US_PER_CMS * altVarioF;
+          if (rawTrim >  (float)ALT_MAX_US) rawTrim =  (float)ALT_MAX_US;
+          if (rawTrim < -(float)ALT_MAX_US) rawTrim = -(float)ALT_MAX_US;
+        }
+      }
+      else
+      {
+        altHolding = 0;                            /* not eligible: release, trim fades out below */
+        altInteg = 0.0f;
+        altTarget = altF;
+      }
+
+      /* the trim moves toward rawTrim at a limited speed (rawTrim is 0 whenever the hold is off, so it fades out) */
+      {
+        float maxStep = (float)ALT_SLEW_US_PER_S * dtA;
+        float d = rawTrim - altTrimF;
+        if (d >  maxStep) d =  maxStep;
+        if (d < -maxStep) d = -maxStep;
+        altTrimF += d;
+      }
+
+      /* guard: a trim stuck at its cap for seconds means the barometer or the sign is wrong */
+      if (state == 1 && (altTrimF > 0.95f * ALT_MAX_US || altTrimF < -0.95f * ALT_MAX_US))
+      {
+        if (altGuardSinceMs == 0) altGuardSinceMs = nowMs;
+        else if ((nowMs - altGuardSinceMs) >= ALT_GUARD_MS)
+        {
+          altGuardOff = 1;
+          dbg_printf("ALT HOLD OFF: trim stuck at cap, check the barometer. Cycle R3 to re-arm.\r\n");
+        }
+      }
+      else
+      {
+        altGuardSinceMs = 0;
+      }
+
+      int16_t trimInt = (int16_t)(altTrimF + (altTrimF >= 0.0f ? 0.5f : -0.5f));
+      if (trimInt != 0 && txChannels[4] > 1500 && txChannels[2] > 1050 && !(pilotSeen && !pilotLinkAlive))
+      {
+        int32_t t = (int32_t)txChannels[2] + trimInt;
+        if (t > THROTTLE_MAX_US) t = THROTTLE_MAX_US;
+        if (t < 1050) t = 1050;
+        txChannels[2] = clamp_rc(t);
+      }
+      altTrimDbg   = trimInt;
+      altTargetDbg = (int16_t)altTarget;
+      altStateDbg  = state;
+    }
+#endif
+
 #if CORR_MARKER_THROTTLE_US
     /* Loggable marker: Blackbox can't see R3, so a small throttle step shows when the correction is on */
     if (correctionActive && !(pilotSeen && !pilotLinkAlive) && txChannels[4] > 1500 && txChannels[2] > 1050)
@@ -2235,6 +2437,10 @@ int main(void)
       g_log.acc_bias_pitch = accBiasPitchDbg;
       g_log.bias_roll      = biasRoll;
       g_log.bias_pitch     = biasPitch;
+      g_log.alt_cm         = (int16_t)altCmDbg;
+      g_log.alt_tgt_cm     = altTargetDbg;
+      g_log.alt_trim       = altTrimDbg;
+      g_log.alt_state      = altStateDbg;
       Logger_Push(&g_log);
     }
     Logger_Service();
