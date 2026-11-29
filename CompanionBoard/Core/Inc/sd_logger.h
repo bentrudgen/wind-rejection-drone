@@ -45,6 +45,21 @@ typedef struct {
     int16_t  att_roll;   /* drone attitude from the FC: roll/pitch in 0.1 deg */
     int16_t  att_pitch;
     int16_t  att_yaw;    /* heading, whole degrees (0..359) */
+
+    /* Wind-correction state: this is what separates correction OFF from ON in the log */
+    uint8_t  corr_on;    /* 1 = correction is active (R3 toggled on and baseline locked) */
+    int16_t  bias_roll;  /* correction bias added to roll, us (0 when off, or when the pilot's stick owns the axis) */
+    int16_t  bias_pitch; /* correction bias added to pitch, us */
+    int16_t  gyro_roll;  /* filtered gyro rate used by the correction, deg/s */
+    int16_t  gyro_pitch;
+    int16_t  base_roll;  /* the locked "level" baseline, 0.1 deg (0 until it locks). deviation = att - base */
+    int16_t  base_pitch;
+
+    /* What the FC is actually driving the motors with (MSP_MOTOR), us 1000..2000 */
+    uint16_t motor1;
+    uint16_t motor2;
+    uint16_t motor3;
+    uint16_t motor4;
 } log_record_t;
 
 typedef enum {
