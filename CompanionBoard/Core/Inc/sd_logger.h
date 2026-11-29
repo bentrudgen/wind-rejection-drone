@@ -25,20 +25,12 @@
  * snprintf in Logger_Push (sd_logger.c). Keep the three in the same order. */
 typedef struct {
     uint32_t t_ms;
-    uint16_t thr_tx;     /* throttle sent to the FC, us */
     uint8_t  arm_tx;     /* 1 = arm signal sent (AUX1 high) */
     uint8_t  fc_armed;   /* the FC's own armed state (MSP_STATUS), refreshed ~every 180 ms */
     uint8_t  link_ok;    /* pilot link alive */
-
-    /* Battery, from the FC (MSP_ANALOG), refreshed ~every 180 ms */
-    uint16_t vbat_deci;  /* battery voltage, 0.1 V (168 = 16.8 V) */
-    int16_t  amps_centi; /* current, 0.01 A (0 unless the FC has a current sensor set up) */
-    uint16_t mah_drawn;  /* mAh used since power-up */
+    uint16_t thr_tx;     /* throttle sent to the FC, us */
 
     /* Roll / pitch / yaw */
-    int16_t  cmd_roll;   /* command in effect (held or live stick), BEFORE scaling, us from centre (-500..+500) */
-    int16_t  cmd_pitch;
-    int16_t  cmd_yaw;
     uint16_t tx_roll;    /* sent to the FC (after scaling; roll/pitch include the correction bias), us 1000..2000 */
     uint16_t tx_pitch;
     uint16_t tx_yaw;
@@ -46,20 +38,22 @@ typedef struct {
     int16_t  att_pitch;
     int16_t  att_yaw;    /* heading, whole degrees (0..359) */
 
-    /* Wind-correction state: this is what separates correction OFF from ON in the log */
-    uint8_t  corr_on;    /* 1 = correction is active (R3 toggled on and baseline locked) */
-    int16_t  bias_roll;  /* correction bias added to roll, us (0 when off, or when the pilot's stick owns the axis) */
-    int16_t  bias_pitch; /* correction bias added to pitch, us */
-    int16_t  gyro_roll;  /* filtered gyro rate used by the correction, deg/s */
-    int16_t  gyro_pitch;
-    int16_t  base_roll;  /* the locked "level" baseline, 0.1 deg (0 until it locks). deviation = att - base */
-    int16_t  base_pitch;
+    /* Correction and accelerometer (counts: about 2048 = 1 g) */
+    uint8_t  corr;           /* 1 = correction switch (R3) on */
+    int16_t  acc_x_lp;       /* FC accelerometer x, about 0.2 s low-pass */
+    int16_t  acc_y_lp;       /* FC accelerometer y, about 0.2 s low-pass */
+    int16_t  acc_dx;         /* x shift from the accelerometer baseline (about 1 s filtered) */
+    int16_t  acc_dy;         /* y shift from the accelerometer baseline */
+    int16_t  acc_bias_roll;  /* accelerometer part of the roll bias, us */
+    int16_t  acc_bias_pitch; /* accelerometer part of the pitch bias, us */
+    int16_t  bias_roll;      /* total bias added to roll, us (tilt + accelerometer) */
+    int16_t  bias_pitch;     /* total bias added to pitch, us */
 
-    /* What the FC is actually driving the motors with (MSP_MOTOR), us 1000..2000 */
-    uint16_t motor1;
-    uint16_t motor2;
-    uint16_t motor3;
-    uint16_t motor4;
+    /* Altitude hold (FC barometer) */
+    int16_t  alt_cm;         /* altitude estimate from the FC, cm (relative to where it armed) */
+    int16_t  alt_tgt_cm;     /* altitude target, cm (follows the drone while not holding) */
+    int16_t  alt_trim;       /* throttle trim added, us */
+    uint8_t  alt_state;      /* 0 off/waiting, 1 holding, 2 pilot override, 3 guard tripped */
 } log_record_t;
 
 typedef enum {
@@ -89,6 +83,7 @@ typedef struct {
 extern volatile logger_stats_t logger_stats;
 
 logger_status_t Logger_Init(void);
+logger_status_t Logger_NewFile(void);   /* close the current file and start the next LOGnnnn.CSV (no remount); call on each arm */
 void            Logger_Push(const log_record_t *r);
 void            Logger_Service(void);
 logger_status_t Logger_Close(void);
