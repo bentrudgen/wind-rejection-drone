@@ -50,6 +50,7 @@
 #include <math.h>
 
 #include "sd_logger.h"
+logger_status_t Logger_NewFile(void);   /* defined in sd_logger.c; also add this line to sd_logger.h */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -1626,6 +1627,9 @@ int main(void)
   uint8_t accCtlInit = 0;
   uint8_t accCorrOff = 0;                  /* latched off by the guard until R3 is cycled */
   uint8_t accPrevCorr = 0;                 /* correctionActive on the previous loop (to spot the R3 on-edge) */
+#if SD_LOG_ENABLE
+  uint8_t sdPrevArm = 0;                   /* arm state on the previous loop (new SD log file on each arm) */
+#endif
   uint32_t accR3OnMs = 0;                  /* when the airborne wait started (0 = not waiting) */
   uint32_t accGuardSinceMs = 0;            /* when the bias first sat at its cap (0 = not at the cap) */
   int16_t rollMin = 0, rollMax = 0, pitchMin = 0, pitchMax = 0;
@@ -2198,6 +2202,16 @@ int main(void)
 #endif
 
 #if SD_LOG_ENABLE
+    /* New log file each time the drone arms, so every flight is its own file */
+    {
+      uint8_t armNow = (txArmDbg > 1500) ? 1 : 0;
+      if (armNow && !sdPrevArm)
+      {
+        sdLogStatus = Logger_NewFile();
+        dbg_printf("SD log: new file %s status=%d\r\n", Logger_FileName(), (int)sdLogStatus);
+      }
+      sdPrevArm = armNow;
+    }
     if ((debugLoopCounter % SD_LOG_EVERY_N_LOOPS) == 0)
     {
       g_log.t_ms     = HAL_GetTick();
