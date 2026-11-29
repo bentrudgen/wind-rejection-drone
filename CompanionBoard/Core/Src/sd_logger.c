@@ -29,7 +29,8 @@
 
 #define LOG_HEADER "t_ms,arm_tx,fc_armed,link_ok,thr_tx," \
                    "tx_roll,tx_pitch,tx_yaw,att_roll,att_pitch,att_yaw," \
-                   "corr,acc_x_lp,acc_y_lp,acc_dx,acc_dy,acc_bias_roll,acc_bias_pitch,bias_roll,bias_pitch\n"
+                   "corr,acc_x_lp,acc_y_lp,acc_dx,acc_dy,acc_bias_roll,acc_bias_pitch,bias_roll,bias_pitch," \
+                   "alt_cm,alt_tgt_cm,alt_trim,alt_state\n"
 
 /* ---- State ------------------------------------------------------------ */
 volatile logger_stats_t logger_stats;
@@ -183,12 +184,13 @@ void Logger_Push(const log_record_t *r)
 
     c0 = DWT->CYCCNT;
 
-    len = snprintf(line, sizeof(line), "%lu,%u,%u,%u,%u,%u,%u,%u,%d,%d,%d,%u,%d,%d,%d,%d,%d,%d,%d,%d\n",
+    len = snprintf(line, sizeof(line), "%lu,%u,%u,%u,%u,%u,%u,%u,%d,%d,%d,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u\n",
         (unsigned long)r->t_ms, r->arm_tx, r->fc_armed, r->link_ok, r->thr_tx,
         r->tx_roll, r->tx_pitch, r->tx_yaw,
         r->att_roll, r->att_pitch, r->att_yaw,
         r->corr, r->acc_x_lp, r->acc_y_lp, r->acc_dx, r->acc_dy,
-        r->acc_bias_roll, r->acc_bias_pitch, r->bias_roll, r->bias_pitch);
+        r->acc_bias_roll, r->acc_bias_pitch, r->bias_roll, r->bias_pitch,
+        r->alt_cm, r->alt_tgt_cm, r->alt_trim, r->alt_state);
 
     if (len <= 0 || len >= (int)sizeof(line)) { logger_stats.records_dropped++; return; }
 
