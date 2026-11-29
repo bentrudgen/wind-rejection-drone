@@ -50,7 +50,6 @@
 #include <math.h>
 
 #include "sd_logger.h"
-logger_status_t Logger_NewFile(void);   /* defined in sd_logger.c; also add this line to sd_logger.h */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -259,8 +258,9 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
 
 /* ---- Accelerometer (sideways force) correction, added on top of the attitude correction above ----------------------
  * In flight the FC accelerometer's x/y readings are the sideways force on the airframe (wind drag plus the drone's own motion).
- * A slowly low-passed copy is compared with a baseline latched ACC_BASELINE_DELAY_MS after R3 turns on, once the drone is flying,
- * so turn R3 on in a steady hover. The shift from that baseline is turned into a small roll/pitch bias that leans against it.
+ * A low-passed copy is compared with a baseline that starts at the reading when R3 turns on and follows it quickly until
+ * ACC_SETTLE_MS after liftoff, so R3 can be on before takeoff. The shift from that baseline is turned into a small roll/pitch
+ * bias that leans against it, ramped in over ACC_SETTLE_MS after liftoff.
  * Axes (from earlier ground data): accY + = force toward the LEFT, accX + = force FORWARD. 2048 counts = 1 g.
  * The bias is capped, and it is switched off for the rest of the R3 period if it sits at its cap for ACC_GUARD_MS.
  * The pilot still owns an axis: the accelerometer bias is only applied while that stick is within ACC_STICK_DEADBAND_US.
@@ -276,7 +276,8 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
 #define ACC_PITCH_SIGN            (-1)    /* accX - (force backward) -> lean forward (pitch command +, nose down) */
 #define ACC_GUARD_MS              2000    /* 2 s at the cap = assume a sign/axis problem and switch it off until R3 is cycled */
 #define ACC_AIRBORNE_MOTOR_AVG    1240    /* MSP motor average (1000-2000) above which the drone counts as flying */
-#define ACC_BASELINE_DELAY_MS     3000    /* baseline latched this long after R3 turns on AND the drone is flying */
+#define ACC_BASELINE_FAST_ALPHA   0.04f   /* baseline follows the readings with about a 0.5 s time constant on the ground and while settling */
+#define ACC_SETTLE_MS             2500    /* after liftoff the bias ramps in over this long, then the baseline slows to ACC_BASELINE_TRACK_ALPHA */
 #define ACC_STICK_DEADBAND_US     120     /* accelerometer bias acts only while the stick is within +/- this of centre (the controller sticks rest ~35 us off) */
 
 /* Blackbox does not log the aux switches, so while R3 is on this many us are added to the throttle channel (only when armed,
@@ -1630,7 +1631,7 @@ int main(void)
 #if SD_LOG_ENABLE
   uint8_t sdPrevArm = 0;                   /* arm state on the previous loop (new SD log file on each arm) */
 #endif
-  uint32_t accR3OnMs = 0;                  /* when the airborne wait started (0 = not waiting) */
+  uint32_t accR3OnMs = 0;                  /* when the drone lifted off (0 = on the ground) */
   uint32_t accGuardSinceMs = 0;            /* when the bias first sat at its cap (0 = not at the cap) */
   int16_t rollMin = 0, rollMax = 0, pitchMin = 0, pitchMax = 0;
   uint32_t debugLoopCounter = 0;
@@ -1922,34 +1923,34 @@ int main(void)
           {
             uint32_t nowMs = HAL_GetTick();
             uint32_t motorAvg = ((uint32_t)motorOut[0] + motorOut[1] + motorOut[2] + motorOut[3]) / 4u;
+            /* Active from the moment R3 goes on: the baseline starts at the current reading, then follows the readings quickly
+             * (ACC_BASELINE_FAST_ALPHA) while the drone is on the ground and for ACC_SETTLE_MS after liftoff. That soaks up the
+             * ground-to-flight offset (+40..+100 counts), so only quick changes (a push, a jolt at liftoff) produce a bias.
+             * The bias ramps in over the same ACC_SETTLE_MS, and the baseline then drifts slowly (ACC_BASELINE_TRACK_ALPHA). */
+            uint8_t airborne = (motorAvg >= ACC_AIRBORNE_MOTOR_AVG) ? 1 : 0;
             if (!accBaseValid)
             {
-              /* Latch the baseline only once R3 has been on for a while AND the drone is flying, so a ground or takeoff reading can't become the reference */
-              if (motorAvg >= ACC_AIRBORNE_MOTOR_AVG)
-              {
-                if (accR3OnMs == 0) accR3OnMs = nowMs;
-                if ((nowMs - accR3OnMs) >= ACC_BASELINE_DELAY_MS)
-                {
-                  accBaseX = accCtlX;
-                  accBaseY = accCtlY;
-                  accBaseValid = 1;
-                  accBiasRollF = 0.0f;
-                  accBiasPitchF = 0.0f;
-                  dbg_printf("ACC BASELINE LATCHED: x=%d y=%d\r\n", (int)accBaseX, (int)accBaseY);
-                }
-              }
-              else
-              {
-                accR3OnMs = 0;
-              }
+              accBaseX = accCtlX;
+              accBaseY = accCtlY;
+              accBaseValid = 1;
+              accBiasRollF = 0.0f;
+              accBiasPitchF = 0.0f;
+              dbg_printf("ACC BASELINE LATCHED AT R3: x=%d y=%d\r\n", (int)accBaseX, (int)accBaseY);
             }
-            else
+            if (airborne) { if (accR3OnMs == 0) accR3OnMs = nowMs; }
+            else          { accR3OnMs = 0; }                       /* on the ground (or landed): start over for the next liftoff */
+            float accRamp = 0.0f;                                  /* 0 on the ground, up to 1 over ACC_SETTLE_MS after liftoff */
+            float accAlpha = ACC_BASELINE_FAST_ALPHA;
+            if (airborne)
             {
-              accBaseX += ACC_BASELINE_TRACK_ALPHA * (accCtlX - accBaseX);
-              accBaseY += ACC_BASELINE_TRACK_ALPHA * (accCtlY - accBaseY);
+              uint32_t sinceLift = nowMs - accR3OnMs;
+              if (sinceLift >= ACC_SETTLE_MS) { accRamp = 1.0f; accAlpha = ACC_BASELINE_TRACK_ALPHA; }
+              else                            { accRamp = (float)sinceLift / (float)ACC_SETTLE_MS; }
             }
-            float dX = accBaseValid ? (accCtlX - accBaseX) : 0.0f;
-            float dY = accBaseValid ? (accCtlY - accBaseY) : 0.0f;
+            accBaseX += accAlpha * (accCtlX - accBaseX);
+            accBaseY += accAlpha * (accCtlY - accBaseY);
+            float dX = accCtlX - accBaseX;
+            float dY = accCtlY - accBaseY;
             accDeltaXDbg = (int16_t)dX;
             accDeltaYDbg = (int16_t)dY;
 
@@ -1957,9 +1958,9 @@ int main(void)
             if (!accCorrOff)
             {
               if (rollStick  < ACC_STICK_DEADBAND_US && rollStick  > -ACC_STICK_DEADBAND_US)
-                rawAccRoll  = ACC_ROLL_SIGN  * ACC_KP_US_PER_COUNT * apply_deadband_f(dY, ACC_DEADBAND_COUNTS);
+                rawAccRoll  = accRamp * ACC_ROLL_SIGN  * ACC_KP_US_PER_COUNT * apply_deadband_f(dY, ACC_DEADBAND_COUNTS);
               if (pitchStick < ACC_STICK_DEADBAND_US && pitchStick > -ACC_STICK_DEADBAND_US)
-                rawAccPitch = ACC_PITCH_SIGN * ACC_KP_US_PER_COUNT * apply_deadband_f(dX, ACC_DEADBAND_COUNTS);
+                rawAccPitch = accRamp * ACC_PITCH_SIGN * ACC_KP_US_PER_COUNT * apply_deadband_f(dX, ACC_DEADBAND_COUNTS);
               if (rawAccRoll  >  (float)ACC_MAX_US) rawAccRoll  =  (float)ACC_MAX_US;
               if (rawAccRoll  < -(float)ACC_MAX_US) rawAccRoll  = -(float)ACC_MAX_US;
               if (rawAccPitch >  (float)ACC_MAX_US) rawAccPitch =  (float)ACC_MAX_US;
@@ -2225,6 +2226,15 @@ int main(void)
       g_log.att_roll   = attRoll;
       g_log.att_pitch  = attPitch;
       g_log.att_yaw    = attYaw;
+      g_log.corr           = correctionActive;
+      g_log.acc_x_lp       = accXLp;
+      g_log.acc_y_lp       = accYLp;
+      g_log.acc_dx         = accDeltaXDbg;
+      g_log.acc_dy         = accDeltaYDbg;
+      g_log.acc_bias_roll  = accBiasRollDbg;
+      g_log.acc_bias_pitch = accBiasPitchDbg;
+      g_log.bias_roll      = biasRoll;
+      g_log.bias_pitch     = biasPitch;
       Logger_Push(&g_log);
     }
     Logger_Service();
