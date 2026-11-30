@@ -169,7 +169,7 @@
 #define AXIS_RAW_MIN              (-100)       /* value with the stick fully one way  */
 #define AXIS_RAW_CENTER           0            /* value with the stick released       */
 #define AXIS_RAW_MAX              100          /* value with the stick fully the other way */
-#define AXIS_LX_INVERT            1            /* YAW inverted (left stick left/right). flip direction: set 1 if the drone moves the wrong way (check stickUs[] / Betaflight Receiver tab) */
+#define AXIS_LX_INVERT            0            /* YAW inverted (left stick left/right). flip direction: set 1 if the drone moves the wrong way (check stickUs[] / Betaflight Receiver tab) */
 #define AXIS_LY_INVERT            0
 #define AXIS_RX_INVERT            1            /* ROLL inverted (right stick left/right) */
 #define AXIS_RY_INVERT            0
