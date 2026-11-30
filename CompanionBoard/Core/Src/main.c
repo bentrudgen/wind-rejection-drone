@@ -197,7 +197,7 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
  *                       1500 -> full stick adds +500 (from a base of 1000), 1200 -> +200 (finer control). */
 #define THROTTLE_INTEGRATE        0
 #define THROTTLE_RATE_US_PER_SEC  75          /* THROTTLE_INTEGRATE 1 only: full stick deflection changes throttle by this many us per second */
-#define THROTTLE_MAX_US           1700         /* hard cap on throttle from the controller (and, in direct mode, the throttle at full stick up). Raise slowly during testing */
+#define THROTTLE_MAX_US           1600         /* hard cap on throttle from the controller (and, in direct mode, the throttle at full stick up). Raise slowly during testing */
 
 
 /* >>>>>> 1C. FC LINK AND SAFETY: MSP constants, loop timing, failsafe <<<<<< */
@@ -373,7 +373,7 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
 #define HOVER_ROLL_US             0      /* offset from centre, us (0 = centre) */
 #define HOVER_PITCH_US            0
 #define HOVER_YAW_US              0
-#define HOVER_THROTTLE_US         1500   /* 1000..THROTTLE_MAX_US, placeholder: set it from your logs */
+#define HOVER_THROTTLE_US         1475   /* 1000..THROTTLE_MAX_US, placeholder: set it from your logs */
 #define HOVER_PREARM_LOW_MS       200    /* after the ARM press, ARM stays low and throttle is 1000 for this long first (0 = ARM goes high at once) */
 #define HOVER_SETTLE_MS           500    /* once ARM is high, throttle waits at 1000 this long before the ramp */
 #define HOVER_THROTTLE_RAMP_US_PER_SEC 250   /* how fast throttle climbs to HOVER_THROTTLE_US */
