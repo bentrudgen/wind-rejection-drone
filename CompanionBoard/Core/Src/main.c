@@ -197,7 +197,7 @@ enum { AX_LX = 0, AX_LY = 1, AX_RX = 2, AX_RY = 3 };
  *                       1500 -> full stick adds +500 (from a base of 1000), 1200 -> +200 (finer control). */
 #define THROTTLE_INTEGRATE        0
 #define THROTTLE_RATE_US_PER_SEC  75          /* THROTTLE_INTEGRATE 1 only: full stick deflection changes throttle by this many us per second */
-#define THROTTLE_MAX_US           1600         /* hard cap on throttle from the controller (and, in direct mode, the throttle at full stick up). Raise slowly during testing */
+#define THROTTLE_MAX_US           1700         /* hard cap on throttle from the controller (and, in direct mode, the throttle at full stick up). Raise slowly during testing */
 
 
 /* >>>>>> 1C. FC LINK AND SAFETY: MSP constants, loop timing, failsafe <<<<<< */
@@ -2441,6 +2441,28 @@ int main(void)
       g_log.alt_tgt_cm     = altTargetDbg;
       g_log.alt_trim       = altTrimDbg;
       g_log.alt_state      = altStateDbg;
+      {
+        /* tracking columns: pilot stick before the bias, dead-zone flags, attitude error, rates, airborne, loop time */
+#if INPUT_SOURCE == INPUT_LORA
+        int16_t logRollStick  = stickUs[MAP_ROLL_AXIS];
+        int16_t logPitchStick = stickUs[MAP_PITCH_AXIS];
+#else
+        int16_t logRollStick  = (int16_t)(rcChannels[0] - 1500);
+        int16_t logPitchStick = (int16_t)(rcChannels[1] - 1500);
+#endif
+        uint32_t logMotorAvg = ((uint32_t)motorOut[0] + motorOut[1] + motorOut[2] + motorOut[3]) / 4u;
+        g_log.airborne    = (logMotorAvg >= ACC_AIRBORNE_MOTOR_AVG) ? 1 : 0;
+        g_log.pilot_roll  = rcChannels[0];
+        g_log.pilot_pitch = rcChannels[1];
+        g_log.ovr_roll    = (logRollStick  >= CORRECTION_STICK_DEADBAND_US || logRollStick  <= -CORRECTION_STICK_DEADBAND_US) ? 1 : 0;
+        g_log.ovr_pitch   = (logPitchStick >= CORRECTION_STICK_DEADBAND_US || logPitchStick <= -CORRECTION_STICK_DEADBAND_US) ? 1 : 0;
+        g_log.delta_roll  = deltaRoll;
+        g_log.delta_pitch = deltaPitch;
+        g_log.gyro_roll   = gyroRoll;
+        g_log.gyro_pitch  = gyroPitch;
+        g_log.acc_guard   = accGuardTripped;
+        g_log.loop_ms     = loopWorkMs;
+      }
       Logger_Push(&g_log);
     }
     Logger_Service();
