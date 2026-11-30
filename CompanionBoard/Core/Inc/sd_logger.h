@@ -54,6 +54,19 @@ typedef struct {
     int16_t  alt_tgt_cm;     /* altitude target, cm (follows the drone while not holding) */
     int16_t  alt_trim;       /* throttle trim added, us */
     uint8_t  alt_state;      /* 0 off/waiting, 1 holding, 2 pilot override, 3 guard tripped */
+
+    /* Tracking columns for the results (pilot effort, correction effort, stability, response time, events) */
+    uint8_t  airborne;       /* 1 = flying (motor average above the airborne threshold): use it to gate the statistics */
+    uint16_t pilot_roll;     /* pilot's roll stick as the board sees it, before the bias, us (1500 = centre) */
+    uint16_t pilot_pitch;    /* pilot's pitch stick, before the bias, us */
+    uint8_t  ovr_roll;       /* 1 = roll stick is outside the correction dead zone (pilot owns the axis) */
+    uint8_t  ovr_pitch;      /* 1 = pitch stick is outside the dead zone */
+    int16_t  delta_roll;     /* attitude minus the level baseline, 0.1 deg (what the tilt correction sees) */
+    int16_t  delta_pitch;
+    int16_t  gyro_roll;      /* filtered body rotation rate, deg/s */
+    int16_t  gyro_pitch;
+    uint8_t  acc_guard;      /* 1 = the accelerometer guard has switched the accelerometer correction off */
+    uint16_t loop_ms;        /* work time of the previous loop, ms (target 20) */
 } log_record_t;
 
 typedef enum {
