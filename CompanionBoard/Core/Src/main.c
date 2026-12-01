@@ -1608,7 +1608,7 @@ int main(void)
 
 #if SD_LOG_ENABLE
   sdLogStatus = Logger_Init();
-  dbg_printf("SD log: status=%d file=%s\r\n", (int)sdLogStatus, Logger_FileName());
+  dbg_printf("SD log: card status=%d (a log file is created on each ARM)\r\n", (int)sdLogStatus);
 #endif
 
   /* Give the FC time to boot, then check the MSP link */
@@ -1685,7 +1685,7 @@ int main(void)
   uint8_t accCorrOff = 0;                  /* latched off by the guard until R3 is cycled */
   uint8_t accPrevCorr = 0;                 /* correctionActive on the previous loop (to spot the R3 on-edge) */
 #if SD_LOG_ENABLE
-  uint8_t sdPrevArm = 0;                   /* arm state on the previous loop (new SD log file on each arm) */
+  uint8_t sdPrevArm = 0;                   /* arm state on the previous loop (a log file is opened on arm and closed on disarm) */
 #endif
   uint32_t accR3OnMs = 0;                  /* when the drone lifted off (0 = on the ground) */
   uint32_t accGuardSinceMs = 0;            /* when the bias first sat at its cap (0 = not at the cap) */
@@ -2405,17 +2405,22 @@ int main(void)
 #endif
 
 #if SD_LOG_ENABLE
-    /* New log file each time the drone arms, so every flight is its own file */
+    /* Log only while armed: ARM opens a new file, DISARM (or failsafe / battery cutoff, which drop ARM) closes it */
     {
       uint8_t armNow = (txArmDbg > 1500) ? 1 : 0;
       if (armNow && !sdPrevArm)
       {
         sdLogStatus = Logger_NewFile();
-        dbg_printf("SD log: new file %s status=%d\r\n", Logger_FileName(), (int)sdLogStatus);
+        dbg_printf("SD log: started %s status=%d\r\n", Logger_FileName(), (int)sdLogStatus);
+      }
+      else if (!armNow && sdPrevArm)
+      {
+        sdLogStatus = Logger_Close();
+        dbg_printf("SD log: closed %s status=%d\r\n", Logger_FileName(), (int)sdLogStatus);
       }
       sdPrevArm = armNow;
     }
-    if ((debugLoopCounter % SD_LOG_EVERY_N_LOOPS) == 0)
+    if (Logger_GetState() == LOGGER_RUNNING && (debugLoopCounter % SD_LOG_EVERY_N_LOOPS) == 0)
     {
       g_log.t_ms     = HAL_GetTick();
       g_log.thr_tx   = txThrottleDbg;

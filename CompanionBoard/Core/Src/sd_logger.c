@@ -3,6 +3,10 @@
  * Place in Core/Src/
  *
  * Design:
+ *  - Logger_Init only mounts the card. It does not create a file.
+ *  - Logger_NewFile (call on ARM) creates the next LOGnnnn.CSV and starts logging.
+ *  - Logger_Close (call on DISARM) drains the ring, closes the file and stops logging.
+ *    So every arm -> disarm cycle is its own file, and nothing is logged while disarmed.
  *  - Logger_Push formats one CSV row into a RAM ring buffer. It never touches the card.
  *  - Logger_Service moves data from the ring to the file in bounded chunks and calls
  *    f_sync about once a second, so a power cut loses at most ~1 s of data.
@@ -45,6 +49,7 @@ static FIL      log_file;
 static char     log_name[16];
 static uint32_t last_sync_ms;
 static uint8_t  dirty;
+static uint8_t  mounted;                   /* 1 once f_mount succeeded */
 static uint32_t file_n;                    /* number of the file currently (or last) open: LOG<file_n>.CSV */
 
 /* ---- Helpers ---------------------------------------------------------- */
@@ -92,67 +97,60 @@ static void write_chunk(void)
 }
 
 /* ---- Public API ------------------------------------------------------- */
-logger_status_t Logger_Init(void)
+
+/* Mount the card (once). Does NOT create a file: logging starts at Logger_NewFile(). */
+static logger_status_t mount_card(void)
 {
     FRESULT res;
-    UINT bw;
-    uint32_t n;
-
-    enable_cycle_counter();
-    memset((void *)&logger_stats, 0, sizeof(logger_stats));
-    head = tail = 0;
-    dirty = 0;
-    state = LOGGER_IDLE;
 
     if (!SD_CARD_PRESENT()) return LOG_ERR_NO_CARD;
 
     res = f_mount(&USERFatFS, USERPath, 1);
     if (res != FR_OK) { logger_stats.last_res = res; return LOG_ERR_MOUNT; }
 
-    /* Find the first unused LOGnnnn.CSV (8.3 name) */
-    for (n = 1; n <= 9999; n++) {
-        snprintf(log_name, sizeof(log_name), "LOG%04lu.CSV", (unsigned long)n);
-        if (f_stat(log_name, NULL) == FR_NO_FILE) break;
-    }
-    if (n > 9999) return LOG_ERR_NAME;
-
-    res = f_open(&log_file, log_name, FA_CREATE_NEW | FA_WRITE);
-    if (res != FR_OK) { logger_stats.last_res = res; return LOG_ERR_OPEN; }
-
-    res = f_write(&log_file, LOG_HEADER, strlen(LOG_HEADER), &bw);
-    if (res == FR_OK) res = f_sync(&log_file);
-    if (res != FR_OK) {
-        logger_stats.last_res = res;
-        f_close(&log_file);
-        return LOG_ERR_OPEN;
-    }
-
-    file_n = n;
-    last_sync_ms = HAL_GetTick();
-    state = LOGGER_RUNNING;
+    mounted = 1;
     return LOG_OK;
 }
 
-/* Close the current file and start the next LOGnnnn.CSV, WITHOUT remounting the card (fast: one f_stat, one create).
- * Call it when the drone arms so each flight gets its own file. If no file was ever opened (no card at boot, mount failed)
- * it falls back to a full Logger_Init. Brief SPI work, so call it while the throttle is still at idle. */
+logger_status_t Logger_Init(void)
+{
+    enable_cycle_counter();
+    memset((void *)&logger_stats, 0, sizeof(logger_stats));
+    head = tail = 0;
+    dirty = 0;
+    mounted = 0;
+    file_n = 0;
+    log_name[0] = '\0';
+    state = LOGGER_IDLE;
+
+    return mount_card();
+}
+
+/* Start a new LOGnnnn.CSV and begin logging. Call it when the drone ARMS.
+ * If a file is still open it is closed first. If the card was not mounted at boot (no card then), it retries the mount here.
+ * Brief SPI work, so it relies on the throttle still being at idle right after the ARM press. */
 logger_status_t Logger_NewFile(void)
 {
     FRESULT res;
     UINT bw;
     uint32_t n;
 
-    if (file_n == 0) return Logger_Init();          /* nothing opened yet: full init (mounts the card) */
-
     if (state != LOGGER_IDLE) (void)Logger_Close(); /* flush what is buffered and close the current file */
 
-    if (!SD_CARD_PRESENT()) return LOG_ERR_NO_CARD;
+    if (!mounted)
+    {
+        logger_status_t ms = mount_card();
+        if (ms != LOG_OK) return ms;
+    }
+    else if (!SD_CARD_PRESENT())
+    {
+        return LOG_ERR_NO_CARD;
+    }
 
     head = tail = 0;
     dirty = 0;
 
-    n = file_n + 1u;
-    for (; n <= 9999; n++) {
+    for (n = file_n + 1u; n <= 9999; n++) {         /* file_n is 0 until the first file, so this starts at LOG0001 */
         snprintf(log_name, sizeof(log_name), "LOG%04lu.CSV", (unsigned long)n);
         if (f_stat(log_name, NULL) == FR_NO_FILE) break;
     }

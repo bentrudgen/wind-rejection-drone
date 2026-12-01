@@ -3,12 +3,13 @@
  * Place in Core/Inc/
  *
  * Intended use in the final firmware:
- *   Logger_Init();                  // once per run (e.g. when correction is toggled on)
+ *   Logger_Init();                  // once at boot: mounts the card only, no file is created
  *   ...
- *   Logger_Push(&record);           // from the control loop, every cycle. Never touches the SD card.
+ *   Logger_NewFile();               // on ARM: creates the next LOGnnnn.CSV and starts logging
+ *   Logger_Push(&record);           // from the control loop, every cycle while logging. Never touches the SD card.
  *   Logger_Service();               // from a low-priority context, as often as possible
- *   ...
- *   Logger_Close();                 // end of run (e.g. correction toggled off)
+ *   Logger_Close();                 // on DISARM: drains the buffer, closes the file, stops logging
+ *   ...                             // each ARM -> DISARM cycle is its own file
  *
  * Threading: Logger_Push is the single producer, Logger_Service the single consumer.
  * They may run in different contexts (e.g. Push from a timer interrupt, Service from main)
@@ -95,8 +96,8 @@ typedef struct {
 
 extern volatile logger_stats_t logger_stats;
 
-logger_status_t Logger_Init(void);
-logger_status_t Logger_NewFile(void);   /* close the current file and start the next LOGnnnn.CSV (no remount); call on each arm */
+logger_status_t Logger_Init(void);      /* mount the card only; no file yet */
+logger_status_t Logger_NewFile(void);   /* start the next LOGnnnn.CSV and begin logging; call on each arm */
 void            Logger_Push(const log_record_t *r);
 void            Logger_Service(void);
 logger_status_t Logger_Close(void);

@@ -1,0 +1,11 @@
+../Core/Src/sd_logger.c:56:13:enable_cycle_counter	4	static
+../Core/Src/sd_logger.c:63:13:fail	16	static
+../Core/Src/sd_logger.c:71:13:write_chunk	40	static
+../Core/Src/sd_logger.c:102:24:mount_card	16	static
+../Core/Src/sd_logger.c:115:17:Logger_Init	8	static
+../Core/Src/sd_logger.c:132:17:Logger_NewFile	24	static
+../Core/Src/sd_logger.c:176:6:Logger_Push	560	static
+../Core/Src/sd_logger.c:215:6:Logger_Service	32	static
+../Core/Src/sd_logger.c:247:17:Logger_Close	16	static
+../Core/Src/sd_logger.c:266:16:Logger_GetState	4	static
+../Core/Src/sd_logger.c:267:16:Logger_FileName	4	static
